@@ -4,7 +4,9 @@
 
 Lightweight local fast rate changer for **osu!stable** (pure Node.js + FFmpeg, zero third-party npm dependencies).
 
-No memory injection or game modification. Combines in-place beatmap replacement (no `F5` reload needed) with permanent rate copies in the same folder so you can play immediately, select the rate directly on next launch, and **keep your local scores**.
+> **Safety note**: Pure local file operations — **no memory injection or game modification**. Rate-changed `.osu` files have a different MD5 hash and **do not submit scores to Bancho**; restoring the original restores normal ranked play.
+
+Combines in-place beatmap replacement (no `F5` reload needed) with permanent rate copies in the same folder so you can play immediately, select the rate directly on next launch, and **keep your local scores**.
 
 ## Features
 
@@ -22,6 +24,12 @@ No memory injection or game modification. Combines in-place beatmap replacement 
 - **Node.js** 18+ (20 / 22 / 24 recommended)
 - **FFmpeg** (`ffmpeg` and `ffprobe` available in `PATH`)
 - *(Optional)* [tosu](https://github.com/tosuapp/tosu) for real-time song-select tracking
+
+On Windows, install Node.js and FFmpeg with `winget`:
+
+```powershell
+winget install OpenJS.NodeJS.LTS Gyan.FFmpeg
+```
 
 ## Quick Start
 
