@@ -204,15 +204,16 @@
     <div class="brand">
       <span class="dot"></span>
       <span>fosu</span>
-      <span class="badge">原地免刷新 + 永久倍速版本</span>
+      <span id="brandTag" class="badge" data-i18n="brandTag">原地免刷新 + 永久倍速版本</span>
     </div>
     <div class="header-actions">
-      <label class="chk" style="font-size:12px;"><input id="chkAutoFollow" type="checkbox" checked /> 自动跟随当前谱面</label>
+      <label class="chk" style="font-size:12px;"><input id="chkAutoFollow" type="checkbox" checked /> <span data-i18n="autoFollow">自动跟随当前谱面</span></label>
       <span id="followBadge" class="badge">检测中...</span>
-      <button id="btnLaunchTosu" style="display:none;font-size:12px;padding:4px 9px;">启动 tosu</button>
+      <button id="btnLaunchTosu" style="display:none;font-size:12px;padding:4px 9px;" data-i18n="launchTosu">启动 tosu</button>
       <span id="overrideBadge" class="badge">0 个原谱已覆写</span>
-      <button id="btnRestoreAll" disabled>一键还原全部原谱</button>
-      <button id="btnSettings">设置</button>
+      <button id="btnRestoreAll" disabled data-i18n="restoreAll">一键还原全部原谱</button>
+      <button id="btnLang" title="Switch Language / 切换语言">EN</button>
+      <button id="btnSettings" data-i18n="settings">设置</button>
     </div>
   </header>
 
@@ -220,12 +221,12 @@
     <aside>
       <div class="search-box">
         <div class="row">
-          <input id="searchInput" type="text" placeholder="搜索 Songs 目录（空格分词）..." />
-          <button id="btnRefreshSongs" title="重新扫描 Songs 目录">刷新</button>
+          <input id="searchInput" type="text" data-i18n-placeholder="searchPlaceholder" placeholder="搜索 Songs 目录（空格分词）..." />
+          <button id="btnRefreshSongs" data-i18n="refresh" title="重新扫描 Songs 目录">刷新</button>
         </div>
         <div class="row">
-          <input id="directPathInput" type="text" placeholder="或直接粘贴 .osu 完整路径" />
-          <button id="btnLoadDirect">打开</button>
+          <input id="directPathInput" type="text" data-i18n-placeholder="directPathPlaceholder" placeholder="或直接粘贴 .osu 完整路径" />
+          <button id="btnLoadDirect" data-i18n="open">打开</button>
         </div>
         <div id="songCount" style="font-size:11px;color:var(--muted);">未加载</div>
       </div>
@@ -247,15 +248,15 @@
             </div>
             <div style="display:flex;gap:6px;align-items:center;">
               <span id="mapStatusBadge" class="badge">1.00x 原谱</span>
-              <button id="btnOpenFolder">打开目录</button>
+              <button id="btnOpenFolder" data-i18n="openFolder">打开目录</button>
             </div>
           </div>
         </div>
 
         <div class="card">
           <h2>
-            <span>调整倍速</span>
-            <span style="font-size:12px;font-weight:400;color:var(--muted);">
+            <span data-i18n="adjustRate">调整倍速</span>
+            <span id="shortcutHint" style="font-size:12px;font-weight:400;color:var(--muted);">
               快捷键：<span class="kbd">-</span>/<span class="kbd">=</span> ±0.05x，
               <span class="kbd">[</span>/<span class="kbd">]</span> ±0.01x，
               <span class="kbd">Enter</span> 应用，
@@ -269,28 +270,28 @@
           </div>
           <div class="pills" id="ratePills"></div>
           <div class="options">
-            <label class="chk"><input id="chkKeepPitch" type="checkbox" /> 保持音调（不勾选则类似 DT/Etterna 变调）</label>
-            <label class="chk" id="wrapScaleArOd"><input id="chkScaleArOd" type="checkbox" /> 联动缩放 AR / OD（非 mania 模式）</label>
-            <label class="chk"><input id="chkInPlace" type="checkbox" checked /> 同时原地覆写原谱（免 F5 立刻游玩）</label>
+            <label class="chk"><input id="chkKeepPitch" type="checkbox" /> <span data-i18n="keepPitch">保持音调（不勾选则类似 DT/Etterna 变调）</span></label>
+            <label class="chk" id="wrapScaleArOd"><input id="chkScaleArOd" type="checkbox" /> <span data-i18n="scaleArOd">联动缩放 AR / OD（非 mania 模式）</span></label>
+            <label class="chk"><input id="chkInPlace" type="checkbox" checked /> <span data-i18n="inPlace">同时原地覆写原谱（免 F5 立刻游玩）</span></label>
           </div>
           <div class="row" style="gap:8px;">
-            <button id="btnApply" class="primary">应用倍速并生成永久版本</button>
-            <button id="btnRestore">还原原谱（保留已生成的倍速版本）</button>
+            <button id="btnApply" class="primary" data-i18n="applyBtn">应用倍速并生成永久版本</button>
+            <button id="btnRestore" data-i18n="restoreBtn">还原原谱（保留已生成的倍速版本）</button>
           </div>
         </div>
 
         <div class="card">
           <h2>
-            <span>已生成的永久倍速版本</span>
-            <span style="font-size:12px;font-weight:400;color:var(--muted);">同目录独立 .osu，下次启动 osu! 可直接选</span>
+            <span data-i18n="versionsTitle">已生成的永久倍速版本</span>
+            <span style="font-size:12px;font-weight:400;color:var(--muted);" data-i18n="versionsSub">同目录独立 .osu，下次启动 osu! 可直接选</span>
           </h2>
           <div id="versionsWrap"></div>
         </div>
 
         <div class="card">
           <h2>
-            <span>本地成绩汇总（scores.db）</span>
-            <button id="btnRefreshScores" style="font-size:12px;padding:3px 9px;">刷新成绩</button>
+            <span data-i18n="scoresTitle">本地成绩汇总（scores.db）</span>
+            <button id="btnRefreshScores" style="font-size:12px;padding:3px 9px;" data-i18n="refreshScores">刷新成绩</button>
           </h2>
           <div id="scoresWrap"></div>
         </div>
@@ -304,29 +305,29 @@
   </div>
 
   <dialog id="settingsDialog">
-    <h3 style="margin:0 0 12px;">设置</h3>
+    <h3 style="margin:0 0 12px;" data-i18n="settings">设置</h3>
     <div class="field">
-      <label>osu! 安装目录（用于读取 scores.db 和自动定位 Songs）</label>
-      <input id="cfgOsuDir" type="text" placeholder="例如 D:\osu! 或 C:\Users\xxx\AppData\Local\osu!" />
+      <label data-i18n="cfgOsuDirLabel">osu! 安装目录（用于读取 scores.db 和自动定位 Songs）</label>
+      <input id="cfgOsuDir" type="text" data-i18n-placeholder="cfgOsuDirPh" placeholder="例如 D:\osu! 或 C:\Users\xxx\AppData\Local\osu!" />
     </div>
     <div class="field">
-      <label>Songs 目录（留空则使用 osu! 目录下的 Songs）</label>
-      <input id="cfgSongsDir" type="text" placeholder="例如 D:\osu!\Songs" />
+      <label data-i18n="cfgSongsDirLabel">Songs 目录（留空则使用 osu! 目录下的 Songs）</label>
+      <input id="cfgSongsDir" type="text" data-i18n-placeholder="cfgSongsDirPh" placeholder="例如 D:\osu!\Songs" />
     </div>
     <div class="field">
-      <label>tosu 目录（用于一键启动 tosu.exe）</label>
-      <input id="cfgTosuDir" type="text" placeholder="例如 C:\path\to\tosu" />
+      <label data-i18n="cfgTosuDirLabel">tosu 目录（用于一键启动 tosu.exe）</label>
+      <input id="cfgTosuDir" type="text" data-i18n-placeholder="cfgTosuDirPh" placeholder="例如 C:\path\to\tosu" />
     </div>
     <div class="field">
-      <label>tosu / gosumemory 接口地址</label>
+      <label data-i18n="cfgTosuUrlLabel">tosu / gosumemory 接口地址</label>
       <input id="cfgTosuUrl" type="text" placeholder="http://127.0.0.1:24050" />
     </div>
     <div class="field">
-      <label class="chk"><input id="cfgRestoreOnExit" type="checkbox" /> 退出 fosu 时自动还原所有原地覆写的原谱（保留永久倍速版本）</label>
+      <label class="chk"><input id="cfgRestoreOnExit" type="checkbox" /> <span data-i18n="cfgRestoreOnExit">退出 fosu 时自动还原所有原地覆写的原谱（保留永久倍速版本）</span></label>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
-      <button id="btnCloseSettings">取消</button>
-      <button id="btnSaveSettings" class="primary">保存</button>
+      <button id="btnCloseSettings" data-i18n="cancel">取消</button>
+      <button id="btnSaveSettings" class="primary" data-i18n="save">保存</button>
     </div>
   </dialog>
 
@@ -334,12 +335,239 @@
     const PRESETS = [0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.05, 1.10, 1.15, 1.20, 1.25, 1.30, 1.35, 1.40, 1.50];
     const MODE_NAMES = ['osu!std', 'osu!taiko', 'osu!catch', 'osu!mania'];
 
+    const I18N = {
+      zh: {
+        pageTitle: 'fosu — osu! 快捷倍速工具',
+        brandTag: '原地免刷新 + 永久倍速版本',
+        autoFollow: '自动跟随当前谱面',
+        launchTosu: '启动 tosu',
+        restoreAll: '一键还原全部原谱',
+        settings: '设置',
+        searchPlaceholder: '搜索 Songs 目录（空格分词）...',
+        refresh: '刷新',
+        refreshTitle: '重新扫描 Songs 目录',
+        directPathPlaceholder: '或直接粘贴 .osu 完整路径',
+        open: '打开',
+        notLoaded: '未加载',
+        placeholderHtml: '从左侧选择一张谱面，或粘贴 <code>.osu</code> 文件路径开始变速。<br /><br />每次变速会<strong>同时</strong>：原地替换原谱（osu! 内无需按 F5 即可直接游玩）+ 在同目录生成永久 <code>[难度 1.20x].osu</code>（MD5 完全一致，下次启动可直接选且本地成绩自动保留）。',
+        openFolder: '打开目录',
+        adjustRate: '调整倍速',
+        shortcutHtml: '快捷键：<span class="kbd">-</span>/<span class="kbd">=</span> ±0.05x，<span class="kbd">[</span>/<span class="kbd">]</span> ±0.01x，<span class="kbd">Enter</span> 应用，<span class="kbd">R</span> 还原原谱',
+        keepPitch: '保持音调（不勾选则类似 DT/Etterna 变调）',
+        scaleArOd: '联动缩放 AR / OD（非 mania 模式）',
+        inPlace: '同时原地覆写原谱（免 F5 立刻游玩）',
+        applyBtn: '应用倍速并生成永久版本',
+        restoreBtn: '还原原谱（保留已生成的倍速版本）',
+        versionsTitle: '已生成的永久倍速版本',
+        versionsSub: '同目录独立 .osu，下次启动 osu! 可直接选',
+        scoresTitle: '本地成绩汇总（scores.db）',
+        refreshScores: '刷新成绩',
+        ready: '就绪',
+        cfgOsuDirLabel: 'osu! 安装目录（用于读取 scores.db 和自动定位 Songs）',
+        cfgOsuDirPh: '例如 D:\\osu! 或 C:\\Users\\xxx\\AppData\\Local\\osu!',
+        cfgSongsDirLabel: 'Songs 目录（留空则使用 osu! 目录下的 Songs）',
+        cfgSongsDirPh: '例如 D:\\osu!\\Songs',
+        cfgTosuDirLabel: 'tosu 目录（用于一键启动 tosu.exe）',
+        cfgTosuDirPh: '例如 C:\\path\\to\\tosu',
+        cfgTosuUrlLabel: 'tosu / gosumemory 接口地址',
+        cfgRestoreOnExit: '退出 fosu 时自动还原所有原地覆写的原谱（保留永久倍速版本）',
+        cancel: '取消',
+        save: '保存',
+        overrides: (n) => `${n} 个原谱已覆写`,
+        songCount: (total, shown) => `共 ${total} 张原谱，显示 ${shown} 张`,
+        noSongs: '没有找到谱面（请检查设置中的 Songs 目录）',
+        tagActive: (r) => `当前 ${r}x`,
+        tagVersions: (n) => `${n} 个倍速版`,
+        loadingMap: '加载谱面中...',
+        loadedMap: (name) => `已加载: ${name}`,
+        syncedMap: (name) => `已自动同步: ${name}`,
+        origMd5: (h) => `原谱 MD5: ${h}`,
+        statusOverride: (r) => `当前原地覆写: ${r}x`,
+        statusOrig: '1.00x 原谱',
+        noVersions: '还没有生成过倍速版本',
+        flagKeepPitch: '保持音调',
+        flagPitchShift: '变调',
+        flagScaleArOd: '缩放AR/OD',
+        badgeCurrent: '当前',
+        btnSwitch: '切换',
+        btnDelete: '删除',
+        thRate: '倍速',
+        thParams: '参数',
+        thFilename: '文件名',
+        thActions: '操作',
+        noScoresDb: '未找到 scores.db，请在右上角「设置」中配置 osu! 安装目录。',
+        scoresErr: (e) => `读取 scores.db 失败：${e}`,
+        noScores: '暂无本地成绩记录（在 osu! 打完后点「刷新成绩」即可查看）',
+        thScore: '分数',
+        thJudgement: '判定',
+        thDate: '时间',
+        generating: (r) => `正在生成 ${r}x 音频与谱面...`,
+        cacheHit: '（复用缓存音频）',
+        cacheMiss: '（已生成新音频）',
+        applied: (r, hint, fn) => `已应用 ${r}x ${hint}，并保存永久版本 ${fn}`,
+        confirmDelete: (k) => `确定删除 ${k} 的永久 .osu 文件（及未使用的音频）吗？`,
+        deletedLocked: (k) => `已删除版本 ${k}（音频正被 osu! 占用暂未删除，切歌后可手动清理）`,
+        deleted: (k) => `已删除版本 ${k}`,
+        restoredOne: (n) => `已还原原谱（保留了 ${n} 个永久倍速版本）`,
+        restoredAll: (n) => `已还原 ${n} 个原谱`,
+        songsUnset: '未设置 Songs 目录',
+        settingsSaved: '设置已保存',
+        followDetecting: '检测中...',
+        followTosu: 'tosu 已连接',
+        followWindow: '窗口标题模式',
+        followNone: '未检测到 tosu',
+        followPaused: '已暂停跟随',
+        launchingTosu: '正在启动 tosu...',
+        launchedTosu: '已启动 tosu，等待连接...',
+        origLabel: '1.00x (原谱)',
+        keepPitchSuffix: ' 保持音调',
+        locale: 'zh-CN',
+        switchLabel: 'EN',
+      },
+      en: {
+        pageTitle: 'fosu — Fast osu! Rate Changer',
+        brandTag: 'In-place (No F5) + Permanent Copies',
+        autoFollow: 'Auto-follow selected map',
+        launchTosu: 'Launch tosu',
+        restoreAll: 'Restore all originals',
+        settings: 'Settings',
+        searchPlaceholder: 'Search Songs folder (space-separated)...',
+        refresh: 'Refresh',
+        refreshTitle: 'Rescan Songs folder',
+        directPathPlaceholder: 'Or paste full .osu file path',
+        open: 'Open',
+        notLoaded: 'Not loaded',
+        placeholderHtml: 'Select a beatmap from the left, or paste a <code>.osu</code> path to start.<br /><br />Each rate change writes <strong>identical bytes (same MD5)</strong> to both the original <code>.osu</code> (play immediately without F5) and a permanent <code>[Diff 1.20x].osu</code> copy in the same folder so local scores carry over.',
+        openFolder: 'Open folder',
+        adjustRate: 'Adjust Rate',
+        shortcutHtml: 'Shortcuts: <span class="kbd">-</span>/<span class="kbd">=</span> ±0.05x, <span class="kbd">[</span>/<span class="kbd">]</span> ±0.01x, <span class="kbd">Enter</span> Apply, <span class="kbd">R</span> Restore',
+        keepPitch: 'Keep pitch (unchecked shifts pitch like DT/Etterna)',
+        scaleArOd: 'Scale AR / OD (non-mania modes)',
+        inPlace: 'Also overwrite original in-place (no F5 needed)',
+        applyBtn: 'Apply rate & save permanent copy',
+        restoreBtn: 'Restore original (keep rate copies)',
+        versionsTitle: 'Saved Permanent Rate Copies',
+        versionsSub: 'Standalone .osu files in the same folder, playable on next launch',
+        scoresTitle: 'Local Scores (scores.db)',
+        refreshScores: 'Refresh scores',
+        ready: 'Ready',
+        cfgOsuDirLabel: 'osu! install folder (for scores.db and default Songs path)',
+        cfgOsuDirPh: 'e.g. D:\\osu! or C:\\Users\\xxx\\AppData\\Local\\osu!',
+        cfgSongsDirLabel: 'Songs folder (leave blank to use osu!\\Songs)',
+        cfgSongsDirPh: 'e.g. D:\\osu!\\Songs',
+        cfgTosuDirLabel: 'tosu folder (for one-click Launch tosu)',
+        cfgTosuDirPh: 'e.g. C:\\path\\to\\tosu',
+        cfgTosuUrlLabel: 'tosu / gosumemory API URL',
+        cfgRestoreOnExit: 'Automatically restore all in-place overrides on exit (keep rate copies)',
+        cancel: 'Cancel',
+        save: 'Save',
+        overrides: (n) => `${n} overridden`,
+        songCount: (total, shown) => `${total} originals, showing ${shown}`,
+        noSongs: 'No beatmaps found (check Songs folder in Settings)',
+        tagActive: (r) => `Active ${r}x`,
+        tagVersions: (n) => `${n} rate${n === 1 ? '' : 's'}`,
+        loadingMap: 'Loading beatmap...',
+        loadedMap: (name) => `Loaded: ${name}`,
+        syncedMap: (name) => `Auto-synced: ${name}`,
+        origMd5: (h) => `Original MD5: ${h}`,
+        statusOverride: (r) => `In-place override: ${r}x`,
+        statusOrig: '1.00x Original',
+        noVersions: 'No rate copies generated yet',
+        flagKeepPitch: 'Keep pitch',
+        flagPitchShift: 'Pitch shift',
+        flagScaleArOd: 'Scale AR/OD',
+        badgeCurrent: 'Active',
+        btnSwitch: 'Switch',
+        btnDelete: 'Delete',
+        thRate: 'Rate',
+        thParams: 'Options',
+        thFilename: 'Filename',
+        thActions: 'Actions',
+        noScoresDb: 'scores.db not found. Set your osu! folder in Settings.',
+        scoresErr: (e) => `Failed to read scores.db: ${e}`,
+        noScores: 'No local scores yet (click Refresh scores after playing in osu!)',
+        thScore: 'Score',
+        thJudgement: 'Judgements',
+        thDate: 'Date',
+        generating: (r) => `Generating ${r}x audio & beatmap...`,
+        cacheHit: '(cached audio)',
+        cacheMiss: '(new audio)',
+        applied: (r, hint, fn) => `Applied ${r}x ${hint}, saved ${fn}`,
+        confirmDelete: (k) => `Delete permanent .osu copy (and unused audio) for ${k}?`,
+        deletedLocked: (k) => `Deleted ${k} (audio locked by osu!, clean up after switching maps)`,
+        deleted: (k) => `Deleted ${k}`,
+        restoredOne: (n) => `Restored original (kept ${n} permanent rate copies)`,
+        restoredAll: (n) => `Restored ${n} original beatmap(s)`,
+        songsUnset: 'Songs folder not set',
+        settingsSaved: 'Settings saved',
+        followDetecting: 'Detecting...',
+        followTosu: 'tosu connected',
+        followWindow: 'Window title mode',
+        followNone: 'tosu not found',
+        followPaused: 'Follow paused',
+        launchingTosu: 'Launching tosu...',
+        launchedTosu: 'Launched tosu, waiting for connection...',
+        origLabel: '1.00x (Original)',
+        keepPitchSuffix: ' Keep pitch',
+        locale: 'en-US',
+        switchLabel: '中文',
+      },
+    };
+
+    let lang = localStorage.getItem('fosu_lang') || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+    if (!I18N[lang]) lang = 'zh';
+
+    function t(key, ...args) {
+      const val = I18N[lang][key] ?? I18N.zh[key];
+      return typeof val === 'function' ? val(...args) : val;
+    }
+
     let config = {};
     let currentMap = null;
     let currentRate = 1.20;
     let busy = false;
+    let lastOverrides = [];
+    let lastFollowState = 'detecting';
+    let lastSongsData = null;
 
     const $ = (id) => document.getElementById(id);
+
+    function applyLanguage() {
+      document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+      document.title = t('pageTitle');
+      $('btnLang').textContent = t('switchLabel');
+      document.querySelectorAll('[data-i18n]').forEach((el) => {
+        el.textContent = t(el.dataset.i18n);
+      });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+        el.placeholder = t(el.dataset.i18nPlaceholder);
+      });
+      $('btnRefreshSongs').title = t('refreshTitle');
+      $('placeholder').innerHTML = t('placeholderHtml');
+      $('shortcutHint').innerHTML = t('shortcutHtml');
+      $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
+      updateOverrideBadge(lastOverrides);
+      renderFollowBadge(lastFollowState);
+      if (lastSongsData) renderSongList(lastSongsData);
+      else $('songCount').textContent = t('notLoaded');
+      if (currentMap) renderBeatmap(currentMap);
+    }
+
+    function renderFollowBadge(state, title = '') {
+      lastFollowState = state;
+      const badge = $('followBadge');
+      const map = {
+        detecting: [t('followDetecting'), 'badge'],
+        tosu: [t('followTosu'), 'badge active'],
+        window: [t('followWindow'), 'badge'],
+        none: [t('followNone'), 'badge'],
+        paused: [t('followPaused'), 'badge'],
+      };
+      const [text, cls] = map[state] || map.none;
+      badge.textContent = text;
+      badge.className = cls;
+      if (title !== undefined) badge.title = title;
+    }
 
     function setStatus(text, type = '') {
       const el = $('statusMsg');
@@ -355,9 +583,10 @@
     }
 
     function updateOverrideBadge(list) {
-      const count = (list || []).length;
+      lastOverrides = list || [];
+      const count = lastOverrides.length;
       const b = $('overrideBadge');
-      b.textContent = `${count} 个原谱已覆写`;
+      b.textContent = t('overrides', count);
       b.className = count > 0 ? 'badge active' : 'badge';
       $('btnRestoreAll').disabled = count === 0;
     }
@@ -388,22 +617,21 @@
       setRate(currentRate);
     }
 
-    async function loadSongs(refresh = false) {
-      const q = $('searchInput').value;
-      const data = await api(`/api/songs?q=${encodeURIComponent(q)}${refresh ? '&refresh=1' : ''}`);
-      $('songCount').textContent = `共 ${data.total} 张原谱，显示 ${data.items.length} 张`;
+    function renderSongList(data) {
+      lastSongsData = data;
+      $('songCount').textContent = t('songCount', data.total, data.items.length);
       const list = $('songList');
       list.innerHTML = '';
       if (data.items.length === 0) {
-        list.innerHTML = '<div class="empty">没有找到谱面（请检查设置中的 Songs 目录）</div>';
+        list.innerHTML = `<div class="empty">${escapeHtml(t('noSongs'))}</div>`;
         return;
       }
       for (const item of data.items) {
         const div = document.createElement('div');
         div.className = 'song-item' + (currentMap && currentMap.path === item.path ? ' selected' : '');
         const tag = item.activeRate !== 1
-          ? `<span class="tag active">当前 ${item.activeRate.toFixed(2)}x</span>`
-          : (item.versionCount > 0 ? `<span class="tag">${item.versionCount} 个倍速版</span>` : '');
+          ? `<span class="tag active">${escapeHtml(t('tagActive', item.activeRate.toFixed(2)))}</span>`
+          : (item.versionCount > 0 ? `<span class="tag">${escapeHtml(t('tagVersions', item.versionCount))}</span>` : '');
         const label = item.displayName || item.fileName.replace(/\.osu$/i, '');
         div.innerHTML = `
           <div class="song-name" title="${escapeHtml(label)}">${escapeHtml(label)}</div>
@@ -417,6 +645,12 @@
       }
     }
 
+    async function loadSongs(refresh = false) {
+      const q = $('searchInput').value;
+      const data = await api(`/api/songs?q=${encodeURIComponent(q)}${refresh ? '&refresh=1' : ''}`);
+      renderSongList(data);
+    }
+
     function escapeHtml(s) {
       return String(s || '')
         .replace(/&/g, '&amp;')
@@ -425,13 +659,20 @@
         .replace(/"/g, '&quot;');
     }
 
+    function formatScoreRateLabel(s) {
+      if (s.rate === 1 || s.rate === 1.0) return t('origLabel');
+      const base = `${Number(s.rate).toFixed(2)}x`;
+      const hasKp = typeof s.rateLabel === 'string' && s.rateLabel.includes('保持音调');
+      return hasKp ? `${base}${t('keepPitchSuffix')}` : base;
+    }
+
     async function selectBeatmap(osuPath) {
       try {
-        setStatus('加载谱面中...');
+        setStatus(t('loadingMap'));
         const info = await api(`/api/beatmap?path=${encodeURIComponent(osuPath)}`);
         renderBeatmap(info);
         const label = `${info.meta.titleUnicode || info.meta.title || info.filename} [${info.meta.version || ''}]`;
-        setStatus(`已加载: ${label}`, 'ok');
+        setStatus(t('loadedMap', label), 'ok');
         loadSongs(false);
       } catch (err) {
         setStatus(err.message, 'err');
@@ -450,17 +691,17 @@
       if (m.mode === 3 && m.cs != null) diffParts.push(`${m.cs}K`);
       if (m.ar != null && m.mode !== 3) diffParts.push(`AR ${m.ar}`);
       if (m.od != null) diffParts.push(`OD ${m.od}`);
-      diffParts.push(`原谱 MD5: ${info.originalMd5.slice(0, 8)}`);
+      diffParts.push(t('origMd5', info.originalMd5.slice(0, 8)));
       $('mapMeta').innerHTML = diffParts.map((p) => `<span>${escapeHtml(p)}</span>`).join('');
 
       $('wrapScaleArOd').style.display = m.mode === 3 ? 'none' : 'inline-flex';
 
       const badge = $('mapStatusBadge');
       if (info.activeRateKey) {
-        badge.textContent = `当前原地覆写: ${info.activeRate.toFixed(2)}x`;
+        badge.textContent = t('statusOverride', info.activeRate.toFixed(2));
         badge.className = 'badge active';
       } else {
-        badge.textContent = '1.00x 原谱';
+        badge.textContent = t('statusOrig');
         badge.className = 'badge';
       }
       $('btnRestore').disabled = !info.activeRateKey;
@@ -468,28 +709,28 @@
       // Versions table
       const vWrap = $('versionsWrap');
       if (info.versions.length === 0) {
-        vWrap.innerHTML = '<div class="empty">还没有生成过倍速版本</div>';
+        vWrap.innerHTML = `<div class="empty">${escapeHtml(t('noVersions'))}</div>`;
       } else {
         const rows = info.versions.map((v) => {
           const isActive = info.activeRateKey === v.rateKey;
-          const flags = [v.keepPitch ? '保持音调' : '变调'];
-          if (v.scaleArOd) flags.push('缩放AR/OD');
+          const flags = [v.keepPitch ? t('flagKeepPitch') : t('flagPitchShift')];
+          if (v.scaleArOd) flags.push(t('flagScaleArOd'));
           return `
             <tr>
-              <td><strong>${v.rateLabel}</strong> ${isActive ? '<span class="badge active">当前</span>' : ''}</td>
-              <td>${flags.join(' · ')}</td>
+              <td><strong>${v.rateLabel}</strong> ${isActive ? `<span class="badge active">${escapeHtml(t('badgeCurrent'))}</span>` : ''}</td>
+              <td>${escapeHtml(flags.join(' · '))}</td>
               <td title="${escapeHtml(v.versionFilename)}">${escapeHtml(v.versionFilename)}</td>
               <td style="font-family:monospace;font-size:12px;color:var(--muted);">${v.md5.slice(0, 10)}</td>
               <td class="num">
-                <button onclick="reapplyVersion(${v.rate}, ${v.keepPitch}, ${v.scaleArOd})">切换</button>
-                <button class="danger" onclick="removeVersion('${escapeHtml(v.rateKey)}')">删除</button>
+                <button onclick="reapplyVersion(${v.rate}, ${v.keepPitch}, ${v.scaleArOd})">${escapeHtml(t('btnSwitch'))}</button>
+                <button class="danger" onclick="removeVersion('${escapeHtml(v.rateKey)}')">${escapeHtml(t('btnDelete'))}</button>
               </td>
             </tr>
           `;
         }).join('');
         vWrap.innerHTML = `
           <table>
-            <thead><tr><th>倍速</th><th>参数</th><th>文件名</th><th>MD5</th><th class="num">操作</th></tr></thead>
+            <thead><tr><th>${escapeHtml(t('thRate'))}</th><th>${escapeHtml(t('thParams'))}</th><th>${escapeHtml(t('thFilename'))}</th><th>MD5</th><th class="num">${escapeHtml(t('thActions'))}</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
         `;
@@ -498,20 +739,20 @@
       // Scores table
       const sWrap = $('scoresWrap');
       if (!info.scoresDbFound) {
-        sWrap.innerHTML = '<div class="empty">未找到 scores.db，请在右上角「设置」中配置 osu! 安装目录。</div>';
+        sWrap.innerHTML = `<div class="empty">${escapeHtml(t('noScoresDb'))}</div>`;
       } else if (info.scoresError) {
-        sWrap.innerHTML = `<div class="empty">读取 scores.db 失败：${escapeHtml(info.scoresError)}</div>`;
+        sWrap.innerHTML = `<div class="empty">${escapeHtml(t('scoresErr', info.scoresError))}</div>`;
       } else if (info.scores.length === 0) {
-        sWrap.innerHTML = '<div class="empty">暂无本地成绩记录（在 osu! 打完后点「刷新成绩」即可查看）</div>';
+        sWrap.innerHTML = `<div class="empty">${escapeHtml(t('noScores'))}</div>`;
       } else {
         const rows = info.scores.map((s) => {
-          const dateStr = s.date ? new Date(s.date).toLocaleString('zh-CN') : '-';
+          const dateStr = s.date ? new Date(s.date).toLocaleString(t('locale')) : '-';
           const jud = s.mode === 3
             ? `${s.countGeki}/${s.count300}/${s.countKatu}/${s.count100}/${s.count50}/${s.countMiss}`
             : `${s.count300}/${s.count100}/${s.count50}/${s.countMiss}`;
           return `
             <tr>
-              <td><strong>${escapeHtml(s.rateLabel)}</strong></td>
+              <td><strong>${escapeHtml(formatScoreRateLabel(s))}</strong></td>
               <td class="num">${s.accuracy.toFixed(2)}%</td>
               <td class="num">${s.score.toLocaleString()}</td>
               <td class="num">${s.maxCombo}x</td>
@@ -522,7 +763,7 @@
         }).join('');
         sWrap.innerHTML = `
           <table>
-            <thead><tr><th>倍速</th><th class="num">Acc</th><th class="num">分数</th><th class="num">Combo</th><th class="num">判定</th><th class="num">时间</th></tr></thead>
+            <thead><tr><th>${escapeHtml(t('thRate'))}</th><th class="num">Acc</th><th class="num">${escapeHtml(t('thScore'))}</th><th class="num">Combo</th><th class="num">${escapeHtml(t('thJudgement'))}</th><th class="num">${escapeHtml(t('thDate'))}</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
         `;
@@ -533,7 +774,7 @@
       if (!currentMap || busy) return;
       busy = true;
       $('btnApply').disabled = true;
-      setStatus(`正在生成 ${rate.toFixed(2)}x 音频与谱面...`);
+      setStatus(t('generating', rate.toFixed(2)));
       try {
         const data = await api('/api/apply', {
           method: 'POST',
@@ -548,8 +789,8 @@
         });
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
-        const cacheHint = data.result.audioCached ? '（复用缓存音频）' : '（已生成新音频）';
-        setStatus(`已应用 ${rate.toFixed(2)}x ${cacheHint}，并保存永久版本 ${data.result.version.versionFilename}`, 'ok');
+        const cacheHint = data.result.audioCached ? t('cacheHit') : t('cacheMiss');
+        setStatus(t('applied', rate.toFixed(2), cacheHint, data.result.version.versionFilename), 'ok');
         loadSongs(false);
       } catch (err) {
         setStatus(err.message, 'err');
@@ -567,7 +808,7 @@
     };
 
     window.removeVersion = async (rateKey) => {
-      if (!currentMap || !confirm(`确定删除 ${rateKey} 的永久 .osu 文件（及未使用的音频）吗？`)) return;
+      if (!currentMap || !confirm(t('confirmDelete', rateKey))) return;
       try {
         const data = await api('/api/delete-version', {
           method: 'POST',
@@ -577,9 +818,9 @@
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
         if (data.result.audioLocked) {
-          setStatus(`已删除版本 ${rateKey}（音频正被 osu! 占用暂未删除，切歌后可手动清理）`, 'ok');
+          setStatus(t('deletedLocked', rateKey), 'ok');
         } else {
-          setStatus(`已删除版本 ${rateKey}`, 'ok');
+          setStatus(t('deleted', rateKey), 'ok');
         }
         loadSongs(false);
       } catch (err) {
@@ -597,12 +838,19 @@
         });
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
-        setStatus(`已还原原谱（保留了 ${data.result.keptVersions || 0} 个永久倍速版本）`, 'ok');
+        setStatus(t('restoredOne', data.result.keptVersions || 0), 'ok');
         loadSongs(false);
       } catch (err) {
         setStatus(err.message, 'err');
       }
     }
+
+    $('btnLang').onclick = () => {
+      lang = lang === 'zh' ? 'en' : 'zh';
+      localStorage.setItem('fosu_lang', lang);
+      applyLanguage();
+      setStatus(t('ready'));
+    };
 
     $('rateSlider').oninput = (e) => setRate(e.target.value);
     $('rateNumber').onchange = (e) => setRate(e.target.value);
@@ -627,7 +875,7 @@
         const data = await api('/api/restore-all', { method: 'POST' });
         updateOverrideBadge(data.activeOverrides);
         if (currentMap) await selectBeatmap(currentMap.path);
-        setStatus(`已还原 ${data.restored.length} 个原谱`, 'ok');
+        setStatus(t('restoredAll', data.restored.length), 'ok');
         loadSongs(false);
       } catch (err) {
         setStatus(err.message, 'err');
@@ -663,11 +911,11 @@
           }),
         });
         config = data.config;
-        $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : '未设置 Songs 目录';
+        $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
         $('settingsDialog').close();
         await loadSongs(true);
         if (currentMap) await selectBeatmap(currentMap.path);
-        setStatus('设置已保存', 'ok');
+        setStatus(t('settingsSaved'), 'ok');
       } catch (err) {
         setStatus(err.message, 'err');
       }
@@ -681,22 +929,15 @@
       pollInFlight = true;
       try {
         const np = await api('/api/now-playing');
-        const badge = $('followBadge');
         const launchBtn = $('btnLaunchTosu');
         if (np.source === 'tosu-v2' || np.source === 'gosumemory') {
-          badge.textContent = 'tosu 已连接';
-          badge.className = 'badge active';
-          badge.title = np.rawPath || '';
+          renderFollowBadge('tosu', np.rawPath || '');
           launchBtn.style.display = 'none';
         } else if (np.source === 'window-title') {
-          badge.textContent = '窗口标题模式';
-          badge.className = 'badge';
-          badge.title = np.hint || np.windowTitle || '';
+          renderFollowBadge('window', np.hint || np.windowTitle || '');
           launchBtn.style.display = config.tosuDir ? 'inline-block' : 'none';
         } else {
-          badge.textContent = '未检测到 tosu';
-          badge.className = 'badge';
-          badge.title = np.hint || '';
+          renderFollowBadge('none', np.hint || '');
           launchBtn.style.display = config.tosuDir ? 'inline-block' : 'none';
         }
 
@@ -705,7 +946,8 @@
           if (!currentMap || currentMap.path.toLowerCase() !== np.path.toLowerCase()) {
             const info = await api(`/api/beatmap?path=${encodeURIComponent(np.path)}`);
             renderBeatmap(info);
-            setStatus(`已自动同步: ${info.filename}`, 'ok');
+            const label = `${info.meta.titleUnicode || info.meta.title || info.filename} [${info.meta.version || ''}]`;
+            setStatus(t('syncedMap', label), 'ok');
           }
         }
       } catch {
@@ -720,16 +962,15 @@
         lastFollowedPath = null;
         pollNowPlaying();
       } else {
-        $('followBadge').textContent = '已暂停跟随';
-        $('followBadge').className = 'badge';
+        renderFollowBadge('paused', '');
       }
     };
 
     $('btnLaunchTosu').onclick = async () => {
       try {
-        setStatus('正在启动 tosu...');
+        setStatus(t('launchingTosu'));
         await api('/api/launch-tosu', { method: 'POST' });
-        setStatus('已启动 tosu，等待连接...', 'ok');
+        setStatus(t('launchedTosu'), 'ok');
       } catch (err) {
         setStatus(err.message, 'err');
       }
@@ -750,11 +991,13 @@
 
     async function init() {
       renderPills();
+      applyLanguage();
+      setStatus(t('ready'));
       const data = await api('/api/config');
       config = data.config;
       $('chkKeepPitch').checked = Boolean(config.keepPitch);
       $('chkScaleArOd').checked = Boolean(config.scaleArOd);
-      $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : '未设置 Songs 目录';
+      $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
       updateOverrideBadge(data.activeOverrides);
       if (config.songsDir) {
         await loadSongs(false);
