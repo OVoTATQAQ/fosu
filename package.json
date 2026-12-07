@@ -1,0 +1,10 @@
+{
+  "name": "fosu",
+  "version": "1.0.0",
+  "description": "Fast in-place + permanent rate changer for osu!stable with local score tracking",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node test/run.js"
+  }
+}

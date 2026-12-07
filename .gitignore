@@ -1,0 +1,9 @@
+# Runtime data & local user config
+data/
+fosu.config.json
+
+# Dependencies & OS files
+node_modules/
+.DS_Store
+Thumbs.db
+*.log

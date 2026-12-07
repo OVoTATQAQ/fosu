@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>fosu — osu! 快捷倍速工具</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --panel: #171a23;
+      --panel-2: #1e2230;
+      --border: #2b3145;
+      --text: #e6e9f2;
+      --muted: #8e96b0;
+      --accent: #ff66aa;
+      --accent-hover: #ff4496;
+      --ok: #3ddc97;
+      --warn: #f7b731;
+      --danger: #ff5c5c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
+    .brand span.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.active { background: rgba(255, 102, 170, 0.16); border-color: var(--accent); color: var(--accent); }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.danger { color: var(--danger); }
+    button.danger:hover:not(:disabled) { border-color: var(--danger); background: rgba(255, 92, 92, 0.12); }
+    input[type="text"], input[type="number"] {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    input[type="text"]:focus, input[type="number"]:focus { border-color: var(--accent); }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      min-height: 0;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .search-box {
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .row > input { flex: 1; min-width: 0; }
+    .song-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px;
+    }
+    .song-item {
+      padding: 8px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      margin-bottom: 3px;
+    }
+    .song-item:hover { background: var(--panel-2); }
+    .song-item.selected { background: rgba(255, 102, 170, 0.14); border-color: var(--accent); }
+    .song-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .song-sub { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; margin-top: 2px; gap: 6px; }
+    .song-sub .tag { color: var(--ok); font-weight: 600; }
+    .song-sub .tag.active { color: var(--accent); }
+    .content {
+      overflow-y: auto;
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .map-title { font-size: 20px; font-weight: 700; margin: 0 0 4px; }
+    .map-meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 12px; }
+    .rate-display {
+      font-size: 36px;
+      font-weight: 800;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      min-width: 110px;
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 10px 0 12px;
+    }
+    .pill {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+    .pill.current { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); }
+    label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
+    .options { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .empty { color: var(--muted); font-size: 13px; padding: 12px 0; text-align: center; }
+    .status-bar {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 6px 18px;
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .status-bar .msg.ok { color: var(--ok); }
+    .status-bar .msg.err { color: var(--danger); }
+    .kbd {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 11px;
+      font-family: monospace;
+    }
+    dialog {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+      width: min(520px, 92vw);
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field label { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot"></span>
+      <span>fosu</span>
+      <span class="badge">原地免刷新 + 永久倍速版本</span>
+    </div>
+    <div class="header-actions">
+      <label class="chk" style="font-size:12px;"><input id="chkAutoFollow" type="checkbox" checked /> 自动跟随当前谱面</label>
+      <span id="followBadge" class="badge">检测中...</span>
+      <button id="btnLaunchTosu" style="display:none;font-size:12px;padding:4px 9px;">启动 tosu</button>
+      <span id="overrideBadge" class="badge">0 个原谱已覆写</span>
+      <button id="btnRestoreAll" disabled>一键还原全部原谱</button>
+      <button id="btnSettings">设置</button>
+    </div>
+  </header>
+
+  <main>
+    <aside>
+      <div class="search-box">
+        <div class="row">
+          <input id="searchInput" type="text" placeholder="搜索 Songs 目录（空格分词）..." />
+          <button id="btnRefreshSongs" title="重新扫描 Songs 目录">刷新</button>
+        </div>
+        <div class="row">
+          <input id="directPathInput" type="text" placeholder="或直接粘贴 .osu 完整路径" />
+          <button id="btnLoadDirect">打开</button>
+        </div>
+        <div id="songCount" style="font-size:11px;color:var(--muted);">未加载</div>
+      </div>
+      <div id="songList" class="song-list"></div>
+    </aside>
+
+    <section class="content" id="content">
+      <div class="card empty" id="placeholder">
+        从左侧选择一张谱面，或粘贴 `.osu` 文件路径开始变速。<br /><br />
+        每次变速会<strong>同时</strong>：原地替换原谱（osu! 内无需按 F5 即可直接游玩）+ 在同目录生成永久 <code>[难度 1.20x].osu</code>（MD5 完全一致，下次启动可直接选且本地成绩自动保留）。
+      </div>
+
+      <div id="mapWorkspace" style="display:none; flex-direction:column; gap:16px;">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+            <div>
+              <div class="map-title" id="mapTitle"></div>
+              <div class="map-meta" id="mapMeta"></div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span id="mapStatusBadge" class="badge">1.00x 原谱</span>
+              <button id="btnOpenFolder">打开目录</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>调整倍速</span>
+            <span style="font-size:12px;font-weight:400;color:var(--muted);">
+              快捷键：<span class="kbd">-</span>/<span class="kbd">=</span> ±0.05x，
+              <span class="kbd">[</span>/<span class="kbd">]</span> ±0.01x，
+              <span class="kbd">Enter</span> 应用，
+              <span class="kbd">R</span> 还原原谱
+            </span>
+          </h2>
+          <div class="row" style="gap:14px;">
+            <div class="rate-display" id="rateDisplay">1.20x</div>
+            <input id="rateSlider" type="range" min="0.50" max="2.00" step="0.01" value="1.20" />
+            <input id="rateNumber" type="number" min="0.25" max="4.00" step="0.01" value="1.20" style="width:86px;" />
+          </div>
+          <div class="pills" id="ratePills"></div>
+          <div class="options">
+            <label class="chk"><input id="chkKeepPitch" type="checkbox" /> 保持音调（不勾选则类似 DT/Etterna 变调）</label>
+            <label class="chk" id="wrapScaleArOd"><input id="chkScaleArOd" type="checkbox" /> 联动缩放 AR / OD（非 mania 模式）</label>
+            <label class="chk"><input id="chkInPlace" type="checkbox" checked /> 同时原地覆写原谱（免 F5 立刻游玩）</label>
+          </div>
+          <div class="row" style="gap:8px;">
+            <button id="btnApply" class="primary">应用倍速并生成永久版本</button>
+            <button id="btnRestore">还原原谱（保留已生成的倍速版本）</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>已生成的永久倍速版本</span>
+            <span style="font-size:12px;font-weight:400;color:var(--muted);">同目录独立 .osu，下次启动 osu! 可直接选</span>
+          </h2>
+          <div id="versionsWrap"></div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>本地成绩汇总（scores.db）</span>
+            <button id="btnRefreshScores" style="font-size:12px;padding:3px 9px;">刷新成绩</button>
+          </h2>
+          <div id="scoresWrap"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="status-bar">
+    <span id="statusMsg" class="msg">就绪</span>
+    <span id="osuDirHint"></span>
+  </div>
+
+  <dialog id="settingsDialog">
+    <h3 style="margin:0 0 12px;">设置</h3>
+    <div class="field">
+      <label>osu! 安装目录（用于读取 scores.db 和自动定位 Songs）</label>
+      <input id="cfgOsuDir" type="text" placeholder="例如 D:\osu! 或 C:\Users\xxx\AppData\Local\osu!" />
+    </div>
+    <div class="field">
+      <label>Songs 目录（留空则使用 osu! 目录下的 Songs）</label>
+      <input id="cfgSongsDir" type="text" placeholder="例如 D:\osu!\Songs" />
+    </div>
+    <div class="field">
+      <label>tosu 目录（用于一键启动 tosu.exe）</label>
+      <input id="cfgTosuDir" type="text" placeholder="例如 C:\path\to\tosu" />
+    </div>
+    <div class="field">
+      <label>tosu / gosumemory 接口地址</label>
+      <input id="cfgTosuUrl" type="text" placeholder="http://127.0.0.1:24050" />
+    </div>
+    <div class="field">
+      <label class="chk"><input id="cfgRestoreOnExit" type="checkbox" /> 退出 fosu 时自动还原所有原地覆写的原谱（保留永久倍速版本）</label>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+      <button id="btnCloseSettings">取消</button>
+      <button id="btnSaveSettings" class="primary">保存</button>
+    </div>
+  </dialog>
+
+  <script>
+    const PRESETS = [0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.05, 1.10, 1.15, 1.20, 1.25, 1.30, 1.35, 1.40, 1.50];
+    const MODE_NAMES = ['osu!std', 'osu!taiko', 'osu!catch', 'osu!mania'];
+
+    let config = {};
+    let currentMap = null;
+    let currentRate = 1.20;
+    let busy = false;
+
+    const $ = (id) => document.getElementById(id);
+
+    function setStatus(text, type = '') {
+      const el = $('statusMsg');
+      el.textContent = text;
+      el.className = 'msg ' + type;
+    }
+
+    async function api(url, opts) {
+      const res = await fetch(url, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function updateOverrideBadge(list) {
+      const count = (list || []).length;
+      const b = $('overrideBadge');
+      b.textContent = `${count} 个原谱已覆写`;
+      b.className = count > 0 ? 'badge active' : 'badge';
+      $('btnRestoreAll').disabled = count === 0;
+    }
+
+    function setRate(val) {
+      const n = Math.max(0.25, Math.min(4.0, Number(val) || 1.0));
+      currentRate = Math.round(n * 100) / 100;
+      const s = currentRate.toFixed(2);
+      $('rateDisplay').textContent = `${s}x`;
+      $('rateSlider').value = Math.max(0.5, Math.min(2.0, currentRate));
+      $('rateNumber').value = s;
+      document.querySelectorAll('.pill').forEach((el) => {
+        el.classList.toggle('current', Number(el.dataset.rate) === currentRate);
+      });
+    }
+
+    function renderPills() {
+      const wrap = $('ratePills');
+      wrap.innerHTML = '';
+      for (const r of PRESETS) {
+        const btn = document.createElement('button');
+        btn.className = 'pill';
+        btn.dataset.rate = r;
+        btn.textContent = `${r.toFixed(2)}x`;
+        btn.onclick = () => setRate(r);
+        wrap.appendChild(btn);
+      }
+      setRate(currentRate);
+    }
+
+    async function loadSongs(refresh = false) {
+      const q = $('searchInput').value;
+      const data = await api(`/api/songs?q=${encodeURIComponent(q)}${refresh ? '&refresh=1' : ''}`);
+      $('songCount').textContent = `共 ${data.total} 张原谱，显示 ${data.items.length} 张`;
+      const list = $('songList');
+      list.innerHTML = '';
+      if (data.items.length === 0) {
+        list.innerHTML = '<div class="empty">没有找到谱面（请检查设置中的 Songs 目录）</div>';
+        return;
+      }
+      for (const item of data.items) {
+        const div = document.createElement('div');
+        div.className = 'song-item' + (currentMap && currentMap.path === item.path ? ' selected' : '');
+        const tag = item.activeRate !== 1
+          ? `<span class="tag active">当前 ${item.activeRate.toFixed(2)}x</span>`
+          : (item.versionCount > 0 ? `<span class="tag">${item.versionCount} 个倍速版</span>` : '');
+        const label = item.displayName || item.fileName.replace(/\.osu$/i, '');
+        div.innerHTML = `
+          <div class="song-name" title="${escapeHtml(label)}">${escapeHtml(label)}</div>
+          <div class="song-sub">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.folderName)}</span>
+            ${tag}
+          </div>
+        `;
+        div.onclick = () => selectBeatmap(item.path);
+        list.appendChild(div);
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    async function selectBeatmap(osuPath) {
+      try {
+        setStatus('加载谱面中...');
+        const info = await api(`/api/beatmap?path=${encodeURIComponent(osuPath)}`);
+        renderBeatmap(info);
+        const label = `${info.meta.titleUnicode || info.meta.title || info.filename} [${info.meta.version || ''}]`;
+        setStatus(`已加载: ${label}`, 'ok');
+        loadSongs(false);
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    }
+
+    function renderBeatmap(info) {
+      currentMap = info;
+      $('placeholder').style.display = 'none';
+      $('mapWorkspace').style.display = 'flex';
+
+      const m = info.meta;
+      $('mapTitle').textContent = `${m.artistUnicode || m.artist} - ${m.titleUnicode || m.title} [${m.version}]`;
+      const modeName = MODE_NAMES[m.mode] || `Mode ${m.mode}`;
+      const diffParts = [modeName, `Mapper: ${m.creator}`];
+      if (m.mode === 3 && m.cs != null) diffParts.push(`${m.cs}K`);
+      if (m.ar != null && m.mode !== 3) diffParts.push(`AR ${m.ar}`);
+      if (m.od != null) diffParts.push(`OD ${m.od}`);
+      diffParts.push(`原谱 MD5: ${info.originalMd5.slice(0, 8)}`);
+      $('mapMeta').innerHTML = diffParts.map((p) => `<span>${escapeHtml(p)}</span>`).join('');
+
+      $('wrapScaleArOd').style.display = m.mode === 3 ? 'none' : 'inline-flex';
+
+      const badge = $('mapStatusBadge');
+      if (info.activeRateKey) {
+        badge.textContent = `当前原地覆写: ${info.activeRate.toFixed(2)}x`;
+        badge.className = 'badge active';
+      } else {
+        badge.textContent = '1.00x 原谱';
+        badge.className = 'badge';
+      }
+      $('btnRestore').disabled = !info.activeRateKey;
+
+      // Versions table
+      const vWrap = $('versionsWrap');
+      if (info.versions.length === 0) {
+        vWrap.innerHTML = '<div class="empty">还没有生成过倍速版本</div>';
+      } else {
+        const rows = info.versions.map((v) => {
+          const isActive = info.activeRateKey === v.rateKey;
+          const flags = [v.keepPitch ? '保持音调' : '变调'];
+          if (v.scaleArOd) flags.push('缩放AR/OD');
+          return `
+            <tr>
+              <td><strong>${v.rateLabel}</strong> ${isActive ? '<span class="badge active">当前</span>' : ''}</td>
+              <td>${flags.join(' · ')}</td>
+              <td title="${escapeHtml(v.versionFilename)}">${escapeHtml(v.versionFilename)}</td>
+              <td style="font-family:monospace;font-size:12px;color:var(--muted);">${v.md5.slice(0, 10)}</td>
+              <td class="num">
+                <button onclick="reapplyVersion(${v.rate}, ${v.keepPitch}, ${v.scaleArOd})">切换</button>
+                <button class="danger" onclick="removeVersion('${escapeHtml(v.rateKey)}')">删除</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+        vWrap.innerHTML = `
+          <table>
+            <thead><tr><th>倍速</th><th>参数</th><th>文件名</th><th>MD5</th><th class="num">操作</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      }
+
+      // Scores table
+      const sWrap = $('scoresWrap');
+      if (!info.scoresDbFound) {
+        sWrap.innerHTML = '<div class="empty">未找到 scores.db，请在右上角「设置」中配置 osu! 安装目录。</div>';
+      } else if (info.scoresError) {
+        sWrap.innerHTML = `<div class="empty">读取 scores.db 失败：${escapeHtml(info.scoresError)}</div>`;
+      } else if (info.scores.length === 0) {
+        sWrap.innerHTML = '<div class="empty">暂无本地成绩记录（在 osu! 打完后点「刷新成绩」即可查看）</div>';
+      } else {
+        const rows = info.scores.map((s) => {
+          const dateStr = s.date ? new Date(s.date).toLocaleString('zh-CN') : '-';
+          const jud = s.mode === 3
+            ? `${s.countGeki}/${s.count300}/${s.countKatu}/${s.count100}/${s.count50}/${s.countMiss}`
+            : `${s.count300}/${s.count100}/${s.count50}/${s.countMiss}`;
+          return `
+            <tr>
+              <td><strong>${escapeHtml(s.rateLabel)}</strong></td>
+              <td class="num">${s.accuracy.toFixed(2)}%</td>
+              <td class="num">${s.score.toLocaleString()}</td>
+              <td class="num">${s.maxCombo}x</td>
+              <td class="num" style="font-size:12px;color:var(--muted);">${jud}</td>
+              <td class="num" style="font-size:12px;color:var(--muted);">${dateStr}</td>
+            </tr>
+          `;
+        }).join('');
+        sWrap.innerHTML = `
+          <table>
+            <thead><tr><th>倍速</th><th class="num">Acc</th><th class="num">分数</th><th class="num">Combo</th><th class="num">判定</th><th class="num">时间</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        `;
+      }
+    }
+
+    async function doApply(rate = currentRate, keepPitch = $('chkKeepPitch').checked, scaleArOd = $('chkScaleArOd').checked) {
+      if (!currentMap || busy) return;
+      busy = true;
+      $('btnApply').disabled = true;
+      setStatus(`正在生成 ${rate.toFixed(2)}x 音频与谱面...`);
+      try {
+        const data = await api('/api/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            path: currentMap.path,
+            rate,
+            keepPitch,
+            scaleArOd,
+            inPlace: $('chkInPlace').checked,
+          }),
+        });
+        renderBeatmap(data.beatmap);
+        updateOverrideBadge(data.activeOverrides);
+        const cacheHint = data.result.audioCached ? '（复用缓存音频）' : '（已生成新音频）';
+        setStatus(`已应用 ${rate.toFixed(2)}x ${cacheHint}，并保存永久版本 ${data.result.version.versionFilename}`, 'ok');
+        loadSongs(false);
+      } catch (err) {
+        setStatus(err.message, 'err');
+      } finally {
+        busy = false;
+        $('btnApply').disabled = false;
+      }
+    }
+
+    window.reapplyVersion = (rate, keepPitch, scaleArOd) => {
+      setRate(rate);
+      $('chkKeepPitch').checked = keepPitch;
+      $('chkScaleArOd').checked = scaleArOd;
+      doApply(rate, keepPitch, scaleArOd);
+    };
+
+    window.removeVersion = async (rateKey) => {
+      if (!currentMap || !confirm(`确定删除 ${rateKey} 的永久 .osu 文件（及未使用的音频）吗？`)) return;
+      try {
+        const data = await api('/api/delete-version', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: currentMap.path, rateKey }),
+        });
+        renderBeatmap(data.beatmap);
+        updateOverrideBadge(data.activeOverrides);
+        if (data.result.audioLocked) {
+          setStatus(`已删除版本 ${rateKey}（音频正被 osu! 占用暂未删除，切歌后可手动清理）`, 'ok');
+        } else {
+          setStatus(`已删除版本 ${rateKey}`, 'ok');
+        }
+        loadSongs(false);
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    };
+
+    async function doRestore() {
+      if (!currentMap || busy) return;
+      try {
+        const data = await api('/api/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: currentMap.path }),
+        });
+        renderBeatmap(data.beatmap);
+        updateOverrideBadge(data.activeOverrides);
+        setStatus(`已还原原谱（保留了 ${data.result.keptVersions || 0} 个永久倍速版本）`, 'ok');
+        loadSongs(false);
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    }
+
+    $('rateSlider').oninput = (e) => setRate(e.target.value);
+    $('rateNumber').onchange = (e) => setRate(e.target.value);
+    $('btnApply').onclick = () => doApply();
+    $('btnRestore').onclick = () => doRestore();
+    $('btnRefreshSongs').onclick = () => loadSongs(true);
+    $('btnRefreshScores').onclick = () => currentMap && selectBeatmap(currentMap.path);
+    $('btnLoadDirect').onclick = () => {
+      const p = $('directPathInput').value.trim().replace(/^"|"$/g, '');
+      if (p) selectBeatmap(p);
+    };
+    $('btnOpenFolder').onclick = () => {
+      if (!currentMap) return;
+      api('/api/open-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder: currentMap.folder }),
+      }).catch((e) => setStatus(e.message, 'err'));
+    };
+    $('btnRestoreAll').onclick = async () => {
+      try {
+        const data = await api('/api/restore-all', { method: 'POST' });
+        updateOverrideBadge(data.activeOverrides);
+        if (currentMap) await selectBeatmap(currentMap.path);
+        setStatus(`已还原 ${data.restored.length} 个原谱`, 'ok');
+        loadSongs(false);
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    };
+
+    let searchTimer = null;
+    $('searchInput').oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadSongs(false), 180);
+    };
+
+    $('btnSettings').onclick = () => {
+      $('cfgOsuDir').value = config.osuDir || '';
+      $('cfgSongsDir').value = config.songsDir || '';
+      $('cfgTosuDir').value = config.tosuDir || '';
+      $('cfgTosuUrl').value = config.tosuUrl || 'http://127.0.0.1:24050';
+      $('cfgRestoreOnExit').checked = config.restoreOnExit !== false;
+      $('settingsDialog').showModal();
+    };
+    $('btnCloseSettings').onclick = () => $('settingsDialog').close();
+    $('btnSaveSettings').onclick = async () => {
+      try {
+        const data = await api('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            osuDir: $('cfgOsuDir').value.trim(),
+            songsDir: $('cfgSongsDir').value.trim(),
+            tosuDir: $('cfgTosuDir').value.trim(),
+            tosuUrl: $('cfgTosuUrl').value.trim() || 'http://127.0.0.1:24050',
+            restoreOnExit: $('cfgRestoreOnExit').checked,
+          }),
+        });
+        config = data.config;
+        $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : '未设置 Songs 目录';
+        $('settingsDialog').close();
+        await loadSongs(true);
+        if (currentMap) await selectBeatmap(currentMap.path);
+        setStatus('设置已保存', 'ok');
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    };
+
+    let lastFollowedPath = null;
+    let pollInFlight = false;
+
+    async function pollNowPlaying() {
+      if (!$('chkAutoFollow').checked || pollInFlight || busy) return;
+      pollInFlight = true;
+      try {
+        const np = await api('/api/now-playing');
+        const badge = $('followBadge');
+        const launchBtn = $('btnLaunchTosu');
+        if (np.source === 'tosu-v2' || np.source === 'gosumemory') {
+          badge.textContent = 'tosu 已连接';
+          badge.className = 'badge active';
+          badge.title = np.rawPath || '';
+          launchBtn.style.display = 'none';
+        } else if (np.source === 'window-title') {
+          badge.textContent = '窗口标题模式';
+          badge.className = 'badge';
+          badge.title = np.hint || np.windowTitle || '';
+          launchBtn.style.display = config.tosuDir ? 'inline-block' : 'none';
+        } else {
+          badge.textContent = '未检测到 tosu';
+          badge.className = 'badge';
+          badge.title = np.hint || '';
+          launchBtn.style.display = config.tosuDir ? 'inline-block' : 'none';
+        }
+
+        if (np.path && np.path !== lastFollowedPath) {
+          lastFollowedPath = np.path;
+          if (!currentMap || currentMap.path.toLowerCase() !== np.path.toLowerCase()) {
+            const info = await api(`/api/beatmap?path=${encodeURIComponent(np.path)}`);
+            renderBeatmap(info);
+            setStatus(`已自动同步: ${info.filename}`, 'ok');
+          }
+        }
+      } catch {
+        // ignore transient poll error
+      } finally {
+        pollInFlight = false;
+      }
+    }
+
+    $('chkAutoFollow').onchange = () => {
+      if ($('chkAutoFollow').checked) {
+        lastFollowedPath = null;
+        pollNowPlaying();
+      } else {
+        $('followBadge').textContent = '已暂停跟随';
+        $('followBadge').className = 'badge';
+      }
+    };
+
+    $('btnLaunchTosu').onclick = async () => {
+      try {
+        setStatus('正在启动 tosu...');
+        await api('/api/launch-tosu', { method: 'POST' });
+        setStatus('已启动 tosu，等待连接...', 'ok');
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    };
+
+    // Keyboard shortcuts (when not typing in an input)
+    window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (!currentMap) return;
+      if (e.key === '-' || e.key === '_') { e.preventDefault(); setRate(currentRate - 0.05); }
+      else if (e.key === '=' || e.key === '+') { e.preventDefault(); setRate(currentRate + 0.05); }
+      else if (e.key === '[') { e.preventDefault(); setRate(currentRate - 0.01); }
+      else if (e.key === ']') { e.preventDefault(); setRate(currentRate + 0.01); }
+      else if (e.key === 'Enter') { e.preventDefault(); doApply(); }
+      else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); doRestore(); }
+    });
+
+    async function init() {
+      renderPills();
+      const data = await api('/api/config');
+      config = data.config;
+      $('chkKeepPitch').checked = Boolean(config.keepPitch);
+      $('chkScaleArOd').checked = Boolean(config.scaleArOd);
+      $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : '未设置 Songs 目录';
+      updateOverrideBadge(data.activeOverrides);
+      if (config.songsDir) {
+        await loadSongs(false);
+      }
+      pollNowPlaying();
+      setInterval(pollNowPlaying, 1000);
+    }
+    init().catch((err) => setStatus(err.message, 'err'));
+  </script>
+</body>
+</html>
