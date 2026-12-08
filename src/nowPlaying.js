@@ -10,18 +10,66 @@ const execFileAsync = promisify(execFile);
  * If osu! currently has one of fosu's generated permanent rate .osu files selected,
  * resolve it back to the original beatmap path so the UI shows the full version/score list.
  */
-function resolveToOriginalIfGenerated(osuPath) {
-  if (!osuPath) return null;
-  const lower = path.resolve(osuPath).toLowerCase();
+export function resolveBeatmapOrigin(osuPath) {
+  if (!osuPath) return { originalPath: null, rawPath: null, isGeneratedCopy: false };
+  const resolved = path.resolve(osuPath);
+  const lower = resolved.toLowerCase();
   const state = loadState();
   for (const entry of Object.values(state.beatmaps)) {
     for (const v of Object.values(entry.versions)) {
       if (v.versionPath && path.resolve(v.versionPath).toLowerCase() === lower) {
-        return entry.originalPath;
+        return {
+          originalPath: entry.originalPath,
+          rawPath: resolved,
+          isGeneratedCopy: true,
+        };
       }
     }
   }
-  return path.resolve(osuPath);
+  return {
+    originalPath: resolved,
+    rawPath: resolved,
+    isGeneratedCopy: false,
+  };
+}
+
+function resolveToOriginalIfGenerated(osuPath) {
+  return resolveBeatmapOrigin(osuPath).originalPath;
+}
+
+/**
+ * Parse a tosu v2 JSON payload (from either HTTP /json/v2 or WebSocket /websocket/v2)
+ * into fosu's normalized now-playing record.
+ */
+export function parseTosuV2Payload(data, fallbackSongsDir) {
+  const songsDir = data?.folders?.songs || fallbackSongsDir;
+  const bmFolder = data?.folders?.beatmap;
+  const bmFile = data?.files?.beatmap;
+  const stateNumber = typeof data?.state?.number === 'number' ? data.state.number : null;
+  if (songsDir && bmFolder && bmFile) {
+    const candidate = path.join(songsDir, bmFolder, bmFile);
+    if (fs.existsSync(candidate)) {
+      const origin = resolveBeatmapOrigin(candidate);
+      return {
+        connected: true,
+        source: 'tosu-v2',
+        path: origin.originalPath,
+        rawPath: origin.rawPath,
+        isGeneratedCopy: origin.isGeneratedCopy,
+        stateNumber,
+        title: data?.beatmap?.title || '',
+        version: data?.beatmap?.version || '',
+      };
+    }
+  }
+  return {
+    connected: true,
+    source: 'tosu-v2',
+    path: null,
+    rawPath: null,
+    isGeneratedCopy: false,
+    stateNumber,
+  };
 }
 
 /**
@@ -37,23 +85,7 @@ async function queryTosu(baseUrl, fallbackSongsDir) {
     });
     if (res.ok) {
       const data = await res.json();
-      const songsDir = data?.folders?.songs || fallbackSongsDir;
-      const bmFolder = data?.folders?.beatmap;
-      const bmFile = data?.files?.beatmap;
-      if (songsDir && bmFolder && bmFile) {
-        const candidate = path.join(songsDir, bmFolder, bmFile);
-        if (fs.existsSync(candidate)) {
-          return {
-            connected: true,
-            source: 'tosu-v2',
-            path: resolveToOriginalIfGenerated(candidate),
-            rawPath: path.resolve(candidate),
-            title: data?.beatmap?.title || '',
-            version: data?.beatmap?.version || '',
-          };
-        }
-      }
-      return { connected: true, source: 'tosu-v2', path: null };
+      return parseTosuV2Payload(data, fallbackSongsDir);
     }
   } catch {
     // fall through to v1
@@ -72,11 +104,14 @@ async function queryTosu(baseUrl, fallbackSongsDir) {
       if (songsDir && bmFolder && bmFile) {
         const candidate = path.join(songsDir, bmFolder, bmFile);
         if (fs.existsSync(candidate)) {
+          const origin = resolveBeatmapOrigin(candidate);
           return {
             connected: true,
             source: 'gosumemory',
-            path: resolveToOriginalIfGenerated(candidate),
-            rawPath: path.resolve(candidate),
+            path: origin.originalPath,
+            rawPath: origin.rawPath,
+            isGeneratedCopy: origin.isGeneratedCopy,
+            stateNumber: typeof data?.menu?.state === 'number' ? data.menu.state : null,
             title: data?.menu?.bm?.metadata?.title || '',
             version: data?.menu?.bm?.metadata?.difficulty || '',
           };
@@ -145,12 +180,14 @@ async function queryWindowTitle(songsDir) {
     if (!title) return { running: false, title: '', path: null };
     const songs = scanSongsDir(songsDir, false);
     const matched = matchWindowTitle(title, songs);
+    const origin = matched ? resolveBeatmapOrigin(matched) : null;
     return {
       running: true,
       source: 'window-title',
       title,
-      path: matched ? resolveToOriginalIfGenerated(matched) : null,
-      rawPath: matched ? path.resolve(matched) : null,
+      path: origin ? origin.originalPath : null,
+      rawPath: origin ? origin.rawPath : null,
+      isGeneratedCopy: origin ? origin.isGeneratedCopy : false,
     };
   } catch {
     return null;

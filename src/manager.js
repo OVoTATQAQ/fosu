@@ -11,16 +11,21 @@ import {
   syncCollections,
 } from './collectionDb.js';
 import { DEFAULT_HOTKEY_BINDINGS, normalizeHotkeyBindings } from './hotkeyDefs.js';
+import { logInfo, logWarn } from './logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+const STAGED_DIR = path.join(DATA_DIR, 'staged');
+const TMP_DIR = path.join(DATA_DIR, 'tmp');
 const CONFIG_PATH = path.join(ROOT_DIR, 'fosu.config.json');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
 
 function ensureDirs() {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  fs.mkdirSync(STAGED_DIR, { recursive: true });
+  fs.mkdirSync(TMP_DIR, { recursive: true });
 }
 
 /**
@@ -54,6 +59,9 @@ export function loadConfig() {
     hotkeyBindings: { ...DEFAULT_HOTKEY_BINDINGS },
     keepPitch: false,
     scaleArOd: false,
+    autoRate: false,
+    autoRateDebounceMs: 400,
+    restoreAfterPlay: true,
     restoreOnExit: true,
     port: 3721,
   };
@@ -123,11 +131,125 @@ function overrideBackupFileFor(targetPath) {
   return path.join(BACKUP_DIR, `${md5(targetPath.toLowerCase())}.override.bak`);
 }
 
+function stagedFileFor(versionPath) {
+  return path.join(STAGED_DIR, `${md5(versionPath.toLowerCase())}.osu`);
+}
+
+function createAbortError(message = 'Operation aborted') {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  err.code = 'ABORT_ERR';
+  return err;
+}
+
+/**
+ * Apply preserved atime/mtime to a file or directory without throwing on unsupported filesystems.
+ */
+function applyFileTimes(targetPath, atimeMs, mtimeMs) {
+  if (!targetPath || !Number.isFinite(atimeMs) || !Number.isFinite(mtimeMs)) return;
+  try {
+    fs.utimesSync(targetPath, new Date(atimeMs), new Date(mtimeMs));
+  } catch {
+    // ignore timestamp restoration errors on read-only/virtual filesystems
+  }
+}
+
+/**
+ * Restore file bytes (if changed) and original atime/mtime so osu!stable's cached
+ * DateModified in osu!.db matches and does not trigger an automatic Songs/ refresh.
+ */
+function restoreFileWithTimes(filePath, expectedBuf, atimeMs, mtimeMs) {
+  if (!filePath || !fs.existsSync(filePath)) return false;
+  let changed = false;
+  const curBuf = fs.readFileSync(filePath);
+  if (md5(curBuf) !== md5(expectedBuf)) {
+    fs.writeFileSync(filePath, expectedBuf);
+    changed = true;
+  }
+  if (Number.isFinite(atimeMs) && Number.isFinite(mtimeMs)) {
+    try {
+      const curStat = fs.statSync(filePath);
+      if (changed || Math.abs(curStat.mtimeMs - mtimeMs) > 500) {
+        applyFileTimes(filePath, atimeMs, mtimeMs);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return changed;
+}
+
+/**
+ * Remove a rate audio file if no remaining tracked version of this beatmap uses it
+ * and it is not the original beatmap's audio file.
+ */
+function cleanupUnusedRateAudio(entry, audioPath) {
+  if (!audioPath || !fs.existsSync(audioPath)) {
+    return { deleted: false, locked: false };
+  }
+  const targetLower = path.resolve(audioPath).toLowerCase();
+  if (entry.originalPath && entry.meta?.audioFilename) {
+    const origAudio = path.resolve(path.dirname(entry.originalPath), entry.meta.audioFilename).toLowerCase();
+    if (origAudio === targetLower) {
+      return { deleted: false, locked: false };
+    }
+  }
+  const audioStillUsed = Object.values(entry.versions || {}).some(
+    (v) => v.audioPath && path.resolve(v.audioPath).toLowerCase() === targetLower
+  );
+  if (audioStillUsed) {
+    return { deleted: false, locked: false };
+  }
+  try {
+    fs.unlinkSync(audioPath);
+    return { deleted: true, locked: false };
+  } catch (err) {
+    if (err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'ENOENT') {
+      return { deleted: false, locked: err.code !== 'ENOENT' };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Move staged permanent rate .osu copies from data/staged/ into their real Songs/ folder
+ * once it is safe to do so (typically after osu! exits).
+ * Skips unplayed auto-generated drafts (keepOnExit === false) unless includeUnplayed is true.
+ */
+function materializeStagedVersions(entry, exceptRateKey = null, options = {}) {
+  const { includeUnplayed = false } = options;
+  let count = 0;
+  const activeTargetLower = entry.overrideTargetPath ? entry.overrideTargetPath.toLowerCase() : null;
+  for (const [rk, v] of Object.entries(entry.versions || {})) {
+    if (exceptRateKey && rk === exceptRateKey) continue;
+    if (!includeUnplayed && v.keepOnExit === false) continue;
+    if (!v.stagedPath || !fs.existsSync(v.stagedPath)) {
+      if (v.stagedPath) v.stagedPath = null;
+      continue;
+    }
+    if (activeTargetLower && v.versionPath && v.versionPath.toLowerCase() === activeTargetLower) {
+      continue;
+    }
+    if (v.versionPath && fs.existsSync(path.dirname(v.versionPath))) {
+      fs.writeFileSync(v.versionPath, fs.readFileSync(v.stagedPath));
+      try { fs.unlinkSync(v.stagedPath); } catch {}
+      v.stagedPath = null;
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /**
  * Restore any active in-place override for a beatmap entry (either the original .osu
- * or a highlighted permanent copy that was temporarily overwritten).
+ * or a highlighted permanent copy that was temporarily overwritten), restoring both
+ * original bytes and original file timestamps.
+ *
+ * By default (`materializeStaged: false`), staged permanent .osu copies remain in
+ * data/staged/ so zero new .osu files are written into Songs/ while osu! is running.
  */
-function restoreActiveOverride(entry) {
+function restoreActiveOverride(entry, options = {}) {
+  const { materializeStaged = false } = options;
   let didRestore = false;
 
   if (
@@ -136,7 +258,13 @@ function restoreActiveOverride(entry) {
   ) {
     if (entry.overrideBackupPath && fs.existsSync(entry.overrideBackupPath)) {
       if (fs.existsSync(entry.overrideTargetPath)) {
-        fs.writeFileSync(entry.overrideTargetPath, fs.readFileSync(entry.overrideBackupPath));
+        const ovBuf = fs.readFileSync(entry.overrideBackupPath);
+        restoreFileWithTimes(
+          entry.overrideTargetPath,
+          ovBuf,
+          entry.overrideTargetAtimeMs,
+          entry.overrideTargetMtimeMs
+        );
         didRestore = true;
       }
       try { fs.unlinkSync(entry.overrideBackupPath); } catch {}
@@ -145,9 +273,7 @@ function restoreActiveOverride(entry) {
 
   if (entry.backupPath && fs.existsSync(entry.backupPath) && fs.existsSync(entry.originalPath)) {
     const origBuf = fs.readFileSync(entry.backupPath);
-    const curBuf = fs.readFileSync(entry.originalPath);
-    if (md5(curBuf) !== md5(origBuf)) {
-      fs.writeFileSync(entry.originalPath, origBuf);
+    if (restoreFileWithTimes(entry.originalPath, origBuf, entry.originalAtimeMs, entry.originalMtimeMs)) {
       didRestore = true;
     }
   }
@@ -156,7 +282,11 @@ function restoreActiveOverride(entry) {
   entry.activeRate = 1.0;
   entry.overrideTargetPath = null;
   entry.overrideBackupPath = null;
-  return didRestore;
+  entry.overrideTargetAtimeMs = null;
+  entry.overrideTargetMtimeMs = null;
+
+  const materialized = materializeStaged ? materializeStagedVersions(entry) : 0;
+  return didRestore || materialized > 0;
 }
 
 function rateKeyFor(rate, keepPitch, scaleArOd) {
@@ -167,19 +297,34 @@ function rateKeyFor(rate, keepPitch, scaleArOd) {
 
 /**
  * Build the permanent .osu filename inside the same song folder.
+ * Handles nested brackets in difficulty names like "[Juliet [Oce]]".
  */
 function buildVersionFilename(originalOsuPath, newVersion) {
   const base = path.basename(originalOsuPath, '.osu');
   const safeVersion = sanitizeFilename(newVersion);
-  const bracketIdx = base.lastIndexOf('[');
-  if (bracketIdx !== -1 && base.endsWith(']')) {
-    return `${base.slice(0, bracketIdx)}[${safeVersion}].osu`;
+  if (base.endsWith(']')) {
+    let depth = 0;
+    let openIdx = -1;
+    for (let i = base.length - 1; i >= 0; i--) {
+      if (base[i] === ']') depth += 1;
+      else if (base[i] === '[') {
+        depth -= 1;
+        if (depth === 0) {
+          openIdx = i;
+          break;
+        }
+      }
+    }
+    if (openIdx !== -1) {
+      return `${base.slice(0, openIdx)}[${safeVersion}].osu`;
+    }
   }
   return `${base} [${safeVersion}].osu`;
 }
 
 /**
  * Ensure original .osu is backed up before any in-place modification.
+ * Also captures original atime/mtime so restoring preserves osu!.db timestamps.
  * Returns the original Buffer and state entry.
  */
 function ensureBackup(state, osuPath) {
@@ -191,6 +336,7 @@ function ensureBackup(state, osuPath) {
   const bakPath = backupFileFor(abs);
 
   if (!entry || !fs.existsSync(bakPath)) {
+    const stat = fs.statSync(abs);
     const origBuf = fs.readFileSync(abs);
     fs.writeFileSync(bakPath, origBuf);
     const meta = parseOsuMetadata(origBuf.toString('utf8'));
@@ -198,6 +344,8 @@ function ensureBackup(state, osuPath) {
       originalPath: abs,
       backupPath: bakPath,
       originalMd5: md5(origBuf),
+      originalAtimeMs: stat.atimeMs,
+      originalMtimeMs: stat.mtimeMs,
       activeRateKey: null,
       activeRate: 1.0,
       meta,
@@ -208,20 +356,36 @@ function ensureBackup(state, osuPath) {
     return { origBuf, entry };
   }
 
+  // Backfill timestamps for legacy state entries if the file on disk is still un-overridden
+  if (!Number.isFinite(entry.originalMtimeMs) && !entry.activeRateKey && !entry.overrideTargetPath) {
+    try {
+      const diskBuf = fs.readFileSync(abs);
+      if (md5(diskBuf) === entry.originalMd5) {
+        const stat = fs.statSync(abs);
+        entry.originalAtimeMs = stat.atimeMs;
+        entry.originalMtimeMs = stat.mtimeMs;
+        saveState(state);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const origBuf = fs.readFileSync(bakPath);
   return { origBuf, entry };
 }
 
 /**
  * Apply a rate change to a beatmap:
- * 1. Backs up original .osu (once).
- * 2. Generates rate-adjusted audio file in the same folder (cached if exists).
+ * 1. Backs up original .osu (once) along with its original timestamps.
+ * 2. Generates rate-adjusted audio file in the same folder (cached if exists, abortable via options.signal).
  * 3. Creates the deterministic .osu content.
- * 4. Writes IDENTICAL bytes to BOTH:
- *    - the permanent rate version file ([Diff 1.20x].osu) for future launches, AND
- *    - the original .osu path in-place so osu!stable plays it immediately without F5.
+ * 4. In in-place mode, overwrites the active target .osu immediately for zero-F5 play and stages
+ *    any new permanent rate copy in data/staged/ so zero new .osu files appear in Songs/ while osu! runs.
+ *    Permanent copies are materialized into Songs/ when finalizeStagedVersions() runs after osu! exits.
  */
 export async function applyRate(osuPath, rate, options = {}) {
+  const startedAt = Date.now();
   const abs = normalizePath(osuPath);
   const numRate = Number(rate);
   if (!Number.isFinite(numRate) || numRate < 0.25 || numRate > 4.0) {
@@ -230,14 +394,18 @@ export async function applyRate(osuPath, rate, options = {}) {
 
   const rateStr = formatRate(numRate);
   if (rateStr === '1.00') {
-    return restoreBeatmap(abs);
+    return restoreBeatmap(abs, { materializeStaged: false });
   }
+
+  const signal = options.signal;
+  if (signal?.aborted) throw createAbortError();
 
   const keepPitch = Boolean(options.keepPitch);
   const inPlace = options.inPlace !== false;
+  const autoGenerated = Boolean(options.autoGenerated);
 
-  const state = loadState();
-  const { origBuf, entry } = ensureBackup(state, abs);
+  const initialState = loadState();
+  const { origBuf } = ensureBackup(initialState, abs);
   const origContent = origBuf.toString('utf8');
   const meta = parseOsuMetadata(origContent);
   const scaleArOd = Boolean(options.scaleArOd) && meta.mode !== 3;
@@ -247,14 +415,30 @@ export async function applyRate(osuPath, rate, options = {}) {
   }
 
   const dir = path.dirname(abs);
+  let dirStat = null;
+  try {
+    dirStat = fs.statSync(dir);
+  } catch {
+    // ignore
+  }
   const origAudioPath = path.join(dir, meta.audioFilename);
   if (!fs.existsSync(origAudioPath)) {
     throw new Error(`Audio file not found: ${origAudioPath}`);
   }
 
+  ensureDirs();
   const newAudioFilename = getRateAudioFilename(meta.audioFilename, numRate, keepPitch);
   const newAudioPath = path.join(dir, newAudioFilename);
-  const audioResult = await generateRateAudio(origAudioPath, newAudioPath, numRate, keepPitch);
+  const audioResult = await generateRateAudio(origAudioPath, newAudioPath, numRate, keepPitch, {
+    signal,
+    tempDir: TMP_DIR,
+  });
+
+  if (signal?.aborted) throw createAbortError();
+
+  // Reload state after async ffmpeg finishes so concurrent restores/updates are preserved
+  const state = loadState();
+  const { entry } = ensureBackup(state, abs);
 
   const transformed = transformOsu(origContent, {
     rate: numRate,
@@ -263,65 +447,134 @@ export async function applyRate(osuPath, rate, options = {}) {
     keepPitch,
   });
 
-  const versionFilename = buildVersionFilename(abs, transformed.newVersion);
-  const versionPath = path.join(dir, versionFilename);
+  const key = rateKeyFor(numRate, keepPitch, scaleArOd);
+  const existingVer = entry.versions[key];
+  const versionFilename = existingVer?.versionFilename || buildVersionFilename(abs, transformed.newVersion);
+  const versionPath = existingVer?.versionPath || path.join(dir, versionFilename);
+
+  const hasMatchingDiskCopy =
+    fs.existsSync(versionPath) &&
+    (() => {
+      try {
+        return md5(fs.readFileSync(versionPath)) === transformed.hash;
+      } catch {
+        return false;
+      }
+    })();
+
+  const existedBefore = Boolean(
+    existingVer?.keepOnExit === true ||
+    existingVer?.played ||
+    fs.existsSync(versionPath) ||
+    (existingVer?.stagedPath && fs.existsSync(existingVer.stagedPath) && existingVer.keepOnExit !== false)
+  );
+  const keepOnExit = autoGenerated ? existedBefore : true;
+  const played = Boolean(existingVer?.played);
 
   // Resolve which file osu! currently has highlighted for in-place overwrite
   const requestedTarget = options.inPlaceTargetPath ? normalizePath(options.inPlaceTargetPath) : abs;
   const targetPath = fs.existsSync(requestedTarget) ? requestedTarget : abs;
 
-  // Write permanent rate version first (restore if it was previously overwritten by another rate)
-  if (
-    entry.overrideTargetPath &&
-    entry.overrideTargetPath.toLowerCase() === versionPath.toLowerCase()
-  ) {
-    restoreActiveOverride(entry);
+  // Enforce a single active in-place override across all beatmaps without materializing
+  // staged .osu copies into Songs/ mid-session (prevents osu! auto-refresh).
+  const autoRestored = [];
+  if (inPlace) {
+    for (const [otherAbs, otherEntry] of Object.entries(state.beatmaps)) {
+      if (otherAbs.toLowerCase() === abs.toLowerCase()) continue;
+      if (otherEntry.activeRateKey || otherEntry.overrideTargetPath) {
+        if (restoreActiveOverride(otherEntry, { materializeStaged: false })) {
+          autoRestored.push(otherAbs);
+        }
+      }
+    }
   }
-  fs.writeFileSync(versionPath, transformed.buffer);
 
-  const key = rateKeyFor(numRate, keepPitch, scaleArOd);
   let appliedInPlace = false;
   let overrideTarget = null;
+  let stagedPath = null;
 
-  if (inPlace) {
-    if (targetPath.toLowerCase() === versionPath.toLowerCase()) {
-      // User is already highlighting this exact permanent version file; no extra overwrite needed
-      if (entry.overrideTargetPath) {
-        restoreActiveOverride(entry);
-      }
-      appliedInPlace = true;
-      overrideTarget = versionPath;
-    } else {
-      // If a different file was previously overridden for this map, restore it cleanly first
-      if (
-        entry.overrideTargetPath &&
-        entry.overrideTargetPath.toLowerCase() !== targetPath.toLowerCase()
-      ) {
-        restoreActiveOverride(entry);
-      }
-
-      if (targetPath.toLowerCase() !== abs.toLowerCase()) {
-        const ovBak = overrideBackupFileFor(targetPath);
-        const alreadyBacked =
-          entry.overrideTargetPath &&
-          entry.overrideTargetPath.toLowerCase() === targetPath.toLowerCase() &&
-          entry.overrideBackupPath &&
-          fs.existsSync(entry.overrideBackupPath);
-        if (!alreadyBacked) {
-          fs.writeFileSync(ovBak, fs.readFileSync(targetPath));
-          entry.overrideBackupPath = ovBak;
-        }
-      } else {
-        entry.overrideBackupPath = null;
-      }
-
-      fs.writeFileSync(targetPath, transformed.buffer);
-      entry.overrideTargetPath = targetPath;
-      entry.activeRateKey = key;
-      entry.activeRate = Number(rateStr);
-      appliedInPlace = true;
-      overrideTarget = targetPath;
+  if (!inPlace) {
+    // Non-in-place mode: write permanent version directly to Songs/
+    if (
+      entry.overrideTargetPath &&
+      entry.overrideTargetPath.toLowerCase() === versionPath.toLowerCase()
+    ) {
+      restoreActiveOverride(entry, { materializeStaged: false });
     }
+    fs.writeFileSync(versionPath, transformed.buffer);
+    if (existingVer?.stagedPath && fs.existsSync(existingVer.stagedPath)) {
+      try { fs.unlinkSync(existingVer.stagedPath); } catch {}
+    }
+  } else if (targetPath.toLowerCase() === versionPath.toLowerCase()) {
+    // User is already highlighting this exact permanent version file; write directly, no extra override needed
+    if (entry.overrideTargetPath) {
+      restoreActiveOverride(entry, { materializeStaged: false });
+    }
+    fs.writeFileSync(versionPath, transformed.buffer);
+    if (existingVer?.stagedPath && fs.existsSync(existingVer.stagedPath)) {
+      try { fs.unlinkSync(existingVer.stagedPath); } catch {}
+    }
+    appliedInPlace = true;
+    overrideTarget = versionPath;
+  } else {
+    // In-place override of original (or another highlighted file):
+    // Keep any newly generated permanent .osu staged in data/staged/ until osu! exits so
+    // Songs/ gets zero file creations or deletions during gameplay.
+    if (
+      entry.overrideTargetPath &&
+      entry.overrideTargetPath.toLowerCase() !== targetPath.toLowerCase()
+    ) {
+      restoreActiveOverride(entry, { materializeStaged: false });
+    }
+
+    if (targetPath.toLowerCase() !== abs.toLowerCase()) {
+      const ovBak = overrideBackupFileFor(targetPath);
+      const alreadyBacked =
+        entry.overrideTargetPath &&
+        entry.overrideTargetPath.toLowerCase() === targetPath.toLowerCase() &&
+        entry.overrideBackupPath &&
+        fs.existsSync(entry.overrideBackupPath);
+      if (!alreadyBacked) {
+        const targetStat = fs.statSync(targetPath);
+        fs.writeFileSync(ovBak, fs.readFileSync(targetPath));
+        entry.overrideBackupPath = ovBak;
+        entry.overrideTargetAtimeMs = targetStat.atimeMs;
+        entry.overrideTargetMtimeMs = targetStat.mtimeMs;
+      }
+    } else {
+      entry.overrideBackupPath = null;
+      entry.overrideTargetAtimeMs = null;
+      entry.overrideTargetMtimeMs = null;
+    }
+
+    if (hasMatchingDiskCopy) {
+      // Permanent copy is already finalized on disk from an earlier session; leave it untouched
+      // so we don't delete a .osu file from Songs/ while osu! is running.
+      if (existingVer?.stagedPath && fs.existsSync(existingVer.stagedPath)) {
+        try { fs.unlinkSync(existingVer.stagedPath); } catch {}
+      }
+      stagedPath = null;
+    } else {
+      stagedPath = stagedFileFor(versionPath);
+      fs.writeFileSync(stagedPath, transformed.buffer);
+    }
+
+    fs.writeFileSync(targetPath, transformed.buffer);
+    // Preserve the target .osu's original mtime even while overridden so osu!stable's
+    // BeatmapManager sees an unchanged DateModified when exiting gameplay.
+    if (targetPath.toLowerCase() === abs.toLowerCase()) {
+      applyFileTimes(targetPath, entry.originalAtimeMs, entry.originalMtimeMs);
+    } else {
+      applyFileTimes(targetPath, entry.overrideTargetAtimeMs, entry.overrideTargetMtimeMs);
+    }
+    if (dirStat) {
+      applyFileTimes(dir, dirStat.atimeMs, dirStat.mtimeMs);
+    }
+    entry.overrideTargetPath = targetPath;
+    entry.activeRateKey = key;
+    entry.activeRate = Number(rateStr);
+    appliedInPlace = true;
+    overrideTarget = targetPath;
   }
 
   entry.meta = meta;
@@ -335,15 +588,20 @@ export async function applyRate(osuPath, rate, options = {}) {
     versionName: transformed.newVersion,
     versionFilename,
     versionPath,
+    stagedPath,
     audioFilename: newAudioFilename,
     audioPath: newAudioPath,
+    autoGenerated,
+    keepOnExit,
+    played,
+    lastPlayedAt: existingVer?.lastPlayedAt || null,
     updatedAt: new Date().toISOString(),
   };
 
   saveState(state);
 
   let collectionSync = { collections: [], synced: false, pending: false, osuRunning: false, addedCount: 0 };
-  if (options.syncCollections !== false) {
+  if (options.syncCollections !== false && keepOnExit) {
     try {
       const cfg = loadConfig();
       const collectionDbPath = cfg.osuDir ? path.join(cfg.osuDir, 'collection.db') : '';
@@ -363,10 +621,11 @@ export async function applyRate(osuPath, rate, options = {}) {
       }
     } catch (err) {
       collectionSync.error = err.message;
+      logWarn('collection', 'sync_after_apply_error', { error: err });
     }
   }
 
-  return {
+  const result = {
     originalPath: abs,
     originalMd5: entry.originalMd5,
     inPlace: appliedInPlace,
@@ -374,15 +633,132 @@ export async function applyRate(osuPath, rate, options = {}) {
     activeRate: entry.activeRate,
     activeRateKey: entry.activeRateKey,
     audioCached: audioResult.cached,
+    staged: Boolean(stagedPath),
+    autoGenerated,
+    keepOnExit,
+    autoRestored,
     collectionSync,
     version: entry.versions[key],
+  };
+
+  logInfo('manager', 'apply_rate', {
+    rate: Number(rateStr),
+    keepPitch,
+    scaleArOd,
+    inPlace: appliedInPlace,
+    staged: Boolean(stagedPath),
+    autoGenerated,
+    keepOnExit,
+    audioCached: audioResult.cached,
+    originalFile: path.basename(abs),
+    overrideTargetFile: overrideTarget ? path.basename(overrideTarget) : null,
+    versionFilename,
+    originalMd5: entry.originalMd5.slice(0, 8),
+    versionMd5: transformed.hash.slice(0, 8),
+    autoRestoredCount: autoRestored.length,
+    collectionSync,
+    durationMs: Date.now() - startedAt,
+  });
+
+  return result;
+}
+
+/**
+ * Mark the currently active rate version on a beatmap as played so exit finalization
+ * materializes it permanently into Songs/ and syncs it to collection.db.
+ */
+export function markActiveVersionPlayed(osuPath) {
+  if (!osuPath) return { marked: false };
+  const abs = normalizePath(osuPath);
+  const absLower = abs.toLowerCase();
+  const state = loadState();
+  let entry = state.beatmaps[abs];
+  if (!entry) {
+    entry = Object.values(state.beatmaps).find(
+      (e) =>
+        (e.originalPath && e.originalPath.toLowerCase() === absLower) ||
+        (e.overrideTargetPath && e.overrideTargetPath.toLowerCase() === absLower)
+    );
+  }
+  if (!entry || !entry.activeRateKey) {
+    return { marked: false };
+  }
+  const ver = entry.versions?.[entry.activeRateKey];
+  if (!ver) return { marked: false };
+
+  const wasPlayed = Boolean(ver.played);
+  const wasKept = ver.keepOnExit !== false;
+  ver.played = true;
+  ver.keepOnExit = true;
+  ver.lastPlayedAt = new Date().toISOString();
+  // During gameplay osu!stable updates its in-memory osu!.db cache for original.osu to the
+  // scaled MD5/diff name; after osu! exits we bump original.osu's mtime so next startup
+  // re-hashes original.osu cleanly back to 1.00x without triggering any mid-session refresh.
+  entry.needsOsuDbRefresh = true;
+  saveState(state);
+
+  if (!wasPlayed || !wasKept) {
+    logInfo('manager', 'mark_version_played', {
+      originalFile: path.basename(entry.originalPath),
+      rateKey: ver.rateKey,
+      rate: ver.rate,
+      autoGenerated: Boolean(ver.autoGenerated),
+    });
+  }
+  return {
+    marked: true,
+    originalPath: entry.originalPath,
+    rateKey: ver.rateKey,
+    rate: ver.rate,
   };
 }
 
 /**
- * Restore any overridden .osu bytes from backup while keeping all generated permanent rate versions.
+ * Return a summary of staged rate copies currently waiting in data/staged/ for exit finalization.
  */
-export function restoreBeatmap(osuPath) {
+export function getPendingStagedSummary() {
+  const state = loadState();
+  const items = [];
+  let keptCount = 0;
+  let discardableCount = 0;
+  let refreshCount = 0;
+  for (const entry of Object.values(state.beatmaps || {})) {
+    if (entry.needsOsuDbRefresh) refreshCount += 1;
+    for (const v of Object.values(entry.versions || {})) {
+      if (v.stagedPath && fs.existsSync(v.stagedPath)) {
+        const keepOnExit = v.keepOnExit !== false;
+        if (keepOnExit) keptCount += 1;
+        else discardableCount += 1;
+        items.push({
+          originalPath: entry.originalPath,
+          originalFile: path.basename(entry.originalPath),
+          rateKey: v.rateKey,
+          rate: v.rate,
+          rateLabel: v.rateLabel,
+          versionFilename: v.versionFilename,
+          keepOnExit,
+          played: Boolean(v.played),
+          autoGenerated: Boolean(v.autoGenerated),
+        });
+      }
+    }
+  }
+  return {
+    totalStaged: items.length,
+    keptCount,
+    discardableCount,
+    refreshCount,
+    items,
+  };
+}
+
+/**
+ * Restore any overridden .osu bytes and timestamps from backup.
+ * By default (`materializeStaged: false`), staged permanent copies stay in data/staged/
+ * until finalizeStagedVersions() runs after osu! exits.
+ */
+export function restoreBeatmap(osuPath, options = {}) {
+  const { materializeStaged = false } = options;
   const abs = normalizePath(osuPath);
   const state = loadState();
   const entry = state.beatmaps[abs];
@@ -391,11 +767,23 @@ export function restoreBeatmap(osuPath) {
   }
 
   const hadActive = Boolean(entry.activeRateKey || entry.overrideTargetPath);
-  const didRestore = restoreActiveOverride(entry);
+  const prevTarget = entry.overrideTargetPath || entry.originalPath;
+  const didRestore = restoreActiveOverride(entry, { materializeStaged });
   saveState(state);
 
+  const restored = didRestore || hadActive;
+  if (restored) {
+    logInfo('manager', 'restore_beatmap', {
+      originalFile: path.basename(abs),
+      prevTargetFile: path.basename(prevTarget),
+      originalMd5: entry.originalMd5.slice(0, 8),
+      materializeStaged,
+      keptVersions: Object.keys(entry.versions).length,
+    });
+  }
+
   return {
-    restored: didRestore || hadActive,
+    restored,
     originalPath: abs,
     originalMd5: entry.originalMd5,
     activeRate: 1.0,
@@ -406,21 +794,141 @@ export function restoreBeatmap(osuPath) {
 
 /**
  * Restore all beatmaps that currently have an active in-place override.
+ * By default (`materializeStaged: false`), staged permanent copies remain in data/staged/.
  */
-export function restoreAll() {
+export function restoreAll(options = {}) {
+  const { materializeStaged = false } = options;
   const state = loadState();
   const restored = [];
   for (const [abs, entry] of Object.entries(state.beatmaps)) {
-    if (entry.activeRateKey || entry.overrideTargetPath) {
-      if (restoreActiveOverride(entry)) {
+    const hasStaged = materializeStaged && Object.values(entry.versions || {}).some((v) => v.stagedPath);
+    if (entry.activeRateKey || entry.overrideTargetPath || hasStaged) {
+      const hadActive = Boolean(entry.activeRateKey || entry.overrideTargetPath);
+      const changed = restoreActiveOverride(entry, { materializeStaged });
+      if (changed || hadActive) {
         restored.push(abs);
       }
     }
   }
   if (restored.length > 0) {
     saveState(state);
+    logInfo('manager', 'restore_all', {
+      count: restored.length,
+      materializeStaged,
+      files: restored.map((p) => path.basename(p)),
+    });
   }
   return restored;
+}
+
+/**
+ * Safe exit-time finalization (call only when osu!.exe is NOT running):
+ * 1. Restores any remaining active overrides (bytes + original timestamps).
+ * 2. Materializes staged permanent copies marked keepOnExit !== false (played or manual) into Songs/.
+ * 3. Discards unplayed auto-generated staged drafts (keepOnExit === false) and cleans up their unused audio.
+ * 4. Touches restored original .osu mtime for beatmaps actually played while overridden so next
+ *    osu! startup refreshes osu!.db's cached diff/MD5 back to 1.00x (zero duplicate 1.20x labels).
+ */
+export function finalizeStagedVersions() {
+  const state = loadState();
+  const restored = [];
+  const materialized = [];
+  const discarded = [];
+  const audioCleaned = [];
+  const refreshedOriginals = [];
+  let dirty = false;
+
+  for (const [abs, entry] of Object.entries(state.beatmaps)) {
+    if (entry.activeRateKey || entry.overrideTargetPath) {
+      restoreActiveOverride(entry, { materializeStaged: false });
+      restored.push(abs);
+      dirty = true;
+    }
+
+    let materializedPlayed = false;
+    for (const [rk, v] of Object.entries(entry.versions || {})) {
+      if (!v.stagedPath) continue;
+      dirty = true;
+      const stagedExists = fs.existsSync(v.stagedPath);
+
+      if (v.keepOnExit === false) {
+        if (stagedExists) {
+          try { fs.unlinkSync(v.stagedPath); } catch {}
+        }
+        delete entry.versions[rk];
+        discarded.push({
+          originalPath: abs,
+          rateKey: rk,
+          versionFilename: v.versionFilename,
+        });
+        const audioRes = cleanupUnusedRateAudio(entry, v.audioPath);
+        if (audioRes.deleted) {
+          audioCleaned.push(v.audioPath);
+        }
+        continue;
+      }
+
+      if (stagedExists && v.versionPath && fs.existsSync(path.dirname(v.versionPath))) {
+        fs.writeFileSync(v.versionPath, fs.readFileSync(v.stagedPath));
+        try { fs.unlinkSync(v.stagedPath); } catch {}
+        v.stagedPath = null;
+        if (v.played) materializedPlayed = true;
+        materialized.push({
+          originalPath: abs,
+          rateKey: rk,
+          versionPath: v.versionPath,
+        });
+      } else {
+        v.stagedPath = null;
+      }
+    }
+
+    if ((entry.needsOsuDbRefresh || materializedPlayed) && fs.existsSync(entry.originalPath)) {
+      const prevMtime = Number.isFinite(entry.originalMtimeMs) ? entry.originalMtimeMs : 0;
+      const nowMs = Math.max(Date.now(), prevMtime + 2000);
+      applyFileTimes(entry.originalPath, nowMs, nowMs);
+      entry.originalAtimeMs = nowMs;
+      entry.originalMtimeMs = nowMs;
+      entry.needsOsuDbRefresh = false;
+      refreshedOriginals.push(abs);
+      dirty = true;
+    } else if (entry.needsOsuDbRefresh) {
+      entry.needsOsuDbRefresh = false;
+      dirty = true;
+    }
+  }
+
+  if (dirty) {
+    saveState(state);
+    logInfo('manager', 'finalize_staged', {
+      restoredCount: restored.length,
+      materializedCount: materialized.length,
+      discardedCount: discarded.length,
+      audioCleanedCount: audioCleaned.length,
+      refreshedOriginalsCount: refreshedOriginals.length,
+    });
+  }
+
+  // Clean up any stray ffmpeg scratch files in data/tmp/
+  if (fs.existsSync(TMP_DIR)) {
+    try {
+      for (const name of fs.readdirSync(TMP_DIR)) {
+        if (name.startsWith('fosu_audio_')) {
+          try { fs.unlinkSync(path.join(TMP_DIR, name)); } catch {}
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    restored,
+    materialized,
+    discarded,
+    audioCleaned,
+    refreshedOriginals,
+  };
 }
 
 /**
@@ -448,30 +956,25 @@ export function deleteRateVersion(osuPath, rateKey) {
   const freshState = loadState();
   const freshEntry = freshState.beatmaps[abs];
   const ver = freshEntry.versions[rateKey];
+  if (ver.stagedPath && fs.existsSync(ver.stagedPath)) {
+    try { fs.unlinkSync(ver.stagedPath); } catch {}
+  }
   if (ver.versionPath && fs.existsSync(ver.versionPath)) {
     fs.unlinkSync(ver.versionPath);
   }
   delete freshEntry.versions[rateKey];
 
-  const audioStillUsed = Object.values(freshEntry.versions).some(
-    (v) => v.audioPath && v.audioPath.toLowerCase() === (ver.audioPath || '').toLowerCase()
-  );
-  let audioDeleted = false;
-  let audioLocked = false;
-  if (!audioStillUsed && ver.audioPath && fs.existsSync(ver.audioPath)) {
-    try {
-      fs.unlinkSync(ver.audioPath);
-      audioDeleted = true;
-    } catch (err) {
-      if (err.code === 'EBUSY' || err.code === 'EPERM') {
-        audioLocked = true;
-      } else {
-        throw err;
-      }
-    }
-  }
+  const audioRes = cleanupUnusedRateAudio(freshEntry, ver.audioPath);
+  const audioDeleted = audioRes.deleted;
+  const audioLocked = audioRes.locked;
 
   saveState(freshState);
+  logInfo('manager', 'delete_version', {
+    originalFile: path.basename(abs),
+    rateKey,
+    audioDeleted,
+    audioLocked,
+  });
   return { deleted: rateKey, audioDeleted, audioLocked };
 }
 
@@ -502,7 +1005,10 @@ export function getBeatmapInfo(osuPath) {
 
   const versions = entry
     ? Object.values(entry.versions)
-        .map((v) => ({ ...v, exists: fs.existsSync(v.versionPath) }))
+        .map((v) => {
+          const isStaged = Boolean(v.stagedPath && fs.existsSync(v.stagedPath));
+          return { ...v, exists: fs.existsSync(v.versionPath) || isStaged, staged: isStaged };
+        })
         .sort((a, b) => a.rate - b.rate)
     : [];
 
@@ -698,9 +1204,10 @@ export function searchSongs(query, limit = 60, force = false) {
 export function getActiveOverrides() {
   const state = loadState();
   return Object.values(state.beatmaps)
-    .filter((e) => e.activeRateKey)
+    .filter((e) => e.activeRateKey || e.overrideTargetPath)
     .map((e) => ({
       originalPath: e.originalPath,
+      overrideTargetPath: e.overrideTargetPath || e.originalPath,
       fileName: path.basename(e.originalPath),
       activeRate: e.activeRate,
       activeRateKey: e.activeRateKey,
@@ -776,15 +1283,45 @@ export function installTosuOverlay(tosuDir, overlaySrcDir) {
   };
 }
 
+/**
+ * If fosu-hud is already installed in <tosuDir>/static/fosu-hud, sync any updated files from overlaySrcDir.
+ */
+export function refreshInstalledTosuOverlay(tosuDir, overlaySrcDir) {
+  const status = getTosuOverlayStatus(tosuDir);
+  if (!status.installed || !fs.existsSync(overlaySrcDir)) {
+    return { updated: false, files: [] };
+  }
+  const entries = fs.readdirSync(overlaySrcDir, { withFileTypes: true });
+  const updatedFiles = [];
+  for (const ent of entries) {
+    if (!ent.isFile()) continue;
+    const src = path.join(overlaySrcDir, ent.name);
+    const dst = path.join(status.targetDir, ent.name);
+    const srcBuf = fs.readFileSync(src);
+    const same = fs.existsSync(dst) && Buffer.compare(srcBuf, fs.readFileSync(dst)) === 0;
+    if (!same) {
+      fs.writeFileSync(dst, srcBuf);
+      updatedFiles.push(ent.name);
+    }
+  }
+  return { updated: updatedFiles.length > 0, files: updatedFiles, targetDir: status.targetDir };
+}
+
 function buildCollectionSyncPairs(state) {
   const pairs = [];
   for (const entry of Object.values(state.beatmaps || {})) {
-    if (!entry.originalMd5) continue;
-    const targets = Object.values(entry.versions || {})
-      .filter((v) => v.md5 && (!v.versionPath || fs.existsSync(v.versionPath)))
-      .map((v) => v.md5);
-    if (targets.length > 0) {
-      pairs.push({ sourceHashes: [entry.originalMd5], targetHashes: targets });
+    const family = [];
+    if (entry.originalMd5) family.push(entry.originalMd5);
+    for (const v of Object.values(entry.versions || {})) {
+      const hasDisk = !v.versionPath || fs.existsSync(v.versionPath);
+      const hasKeptStaged = Boolean(v.stagedPath && fs.existsSync(v.stagedPath) && v.keepOnExit !== false);
+      if (v.md5 && (hasDisk || hasKeptStaged)) {
+        family.push(v.md5);
+      }
+    }
+    const unique = [...new Set(family.map((h) => h.toLowerCase()))];
+    if (unique.length > 1) {
+      pairs.push({ sourceHashes: unique, targetHashes: unique });
     }
   }
   return pairs;
@@ -847,7 +1384,11 @@ export async function syncCollectionsForState(options = {}) {
     };
   }
 
-  const res = syncCollections(collectionDbPath, pairs, BACKUP_DIR);
+      const res = syncCollections(collectionDbPath, pairs, BACKUP_DIR);
+  logInfo('collection', 'sync_collections', {
+    addedCount: res.added.length,
+    collections: [...new Set(res.added.map((a) => a.collection))],
+  });
   return {
     available: true,
     synced: true,
@@ -857,57 +1398,115 @@ export async function syncCollectionsForState(options = {}) {
   };
 }
 
-let colWatcherTimer = null;
-let colWatcherBusy = false;
-let colWatcherSawOsu = false;
+let osuWatcherTimer = null;
+let osuWatcherBusy = false;
+let osuWatcherSawOsu = false;
+let osuWatcherCallback = null;
 
 /**
- * Watch for osu!.exe to close when collection.db syncs are pending, then flush automatically.
+ * Watch for osu!.exe to close when active in-place overrides or pending collection.db syncs exist.
+ * Once osu! exits (after a brief settle delay), restores overrides, materializes staged permanent
+ * .osu copies into Songs/, and flushes pending collection.db entries.
  */
-export function startCollectionSyncWatcher(onSynced) {
-  if (colWatcherTimer) return;
-  colWatcherSawOsu = true;
-  colWatcherTimer = setInterval(async () => {
-    if (colWatcherBusy) return;
-    colWatcherBusy = true;
+export function startOsuExitWatcher(onAfterExit, options = {}) {
+  if (typeof onAfterExit === 'function') {
+    osuWatcherCallback = onAfterExit;
+  }
+  if (options.assumeOsuRunning) {
+    osuWatcherSawOsu = true;
+  }
+  if (osuWatcherTimer) return;
+
+  const checkTick = async () => {
+    if (osuWatcherBusy) return;
+    osuWatcherBusy = true;
     try {
-      const status = getCollectionSyncStatus();
-      if (!status.available || status.pendingCount === 0) {
-        stopCollectionSyncWatcher();
+      const hasOverrides = getActiveOverrides().length > 0;
+      const stagedSummary = getPendingStagedSummary();
+      const hasPendingStaged = stagedSummary.totalStaged > 0 || stagedSummary.refreshCount > 0;
+      const colStatus = getCollectionSyncStatus();
+      const hasPendingCols = colStatus.available && colStatus.pendingCount > 0;
+
+      if (!hasOverrides && !hasPendingStaged && !hasPendingCols) {
+        stopOsuExitWatcher();
         return;
       }
+
       const running = await isOsuRunning();
       if (running) {
-        colWatcherSawOsu = true;
+        osuWatcherSawOsu = true;
         return;
       }
-      if (colWatcherSawOsu) {
-        // Give osu!.exe a brief window to finish writing collection.db on shutdown
-        await new Promise((r) => setTimeout(r, 2000));
-        if (await isOsuRunning()) return;
-      }
-      const res = await syncCollectionsForState();
-      if (res.synced) {
-        stopCollectionSyncWatcher();
-        if (res.added?.length > 0) {
-          console.log(`[fosu] 检测到 osu! 已退出，已自动同步 ${res.added.length} 条倍速谱面到 collection.db`);
+
+      // If osu! was never running (user prepared an override before launching osu!),
+      // don't undo their override—only sync collection.db if pending.
+      if (!osuWatcherSawOsu) {
+        if (hasPendingCols) {
+          const res = await syncCollectionsForState();
+          if (res.synced && res.added?.length > 0) {
+            console.log(`[fosu] 已自动同步 ${res.added.length} 条倍速谱面到 collection.db`);
+          }
         }
-        if (typeof onSynced === 'function') onSynced(res);
+        return;
       }
-    } catch {
-      // retry on next tick
+
+      // Give osu!.exe a brief window to finish writing osu!.db / collection.db on shutdown
+      await new Promise((r) => setTimeout(r, 2000));
+      if (await isOsuRunning()) return;
+
+      const finalized = finalizeStagedVersions();
+      if (
+        finalized.restored.length > 0 ||
+        finalized.materialized.length > 0 ||
+        finalized.discarded.length > 0 ||
+        finalized.refreshedOriginals.length > 0
+      ) {
+        console.log(
+          `[fosu] 检测到 osu! 已退出，已整理完成：还原原谱 ${finalized.restored.length} 个，` +
+          `写入倍速副本 ${finalized.materialized.length} 个，清理未游玩草稿 ${finalized.discarded.length} 个` +
+          `${finalized.refreshedOriginals.length ? `，刷新原谱时间戳 ${finalized.refreshedOriginals.length} 个` : ''}`
+        );
+      }
+
+      const colRes = await syncCollectionsForState();
+      if (colRes.synced && colRes.added?.length > 0) {
+        console.log(`[fosu] 检测到 osu! 已退出，已自动同步 ${colRes.added.length} 条倍速谱面到 collection.db`);
+      }
+      logInfo('watcher', 'osu_exit_cleanup', {
+        restoredCount: finalized.restored.length,
+        materializedCount: finalized.materialized.length,
+        discardedCount: finalized.discarded.length,
+        audioCleanedCount: finalized.audioCleaned.length,
+        refreshedOriginalsCount: finalized.refreshedOriginals.length,
+        collectionAddedCount: colRes.added?.length || 0,
+      });
+
+      const cb = osuWatcherCallback;
+      stopOsuExitWatcher();
+      if (typeof cb === 'function') {
+        cb({ restored: finalized.restored, finalized, collectionSync: colRes });
+      }
+    } catch (err) {
+      logWarn('watcher', 'osu_exit_tick_error', { error: err });
     } finally {
-      colWatcherBusy = false;
+      osuWatcherBusy = false;
     }
-  }, 4000);
+  };
+
+  checkTick();
+  osuWatcherTimer = setInterval(checkTick, 4000);
 }
 
-export function stopCollectionSyncWatcher() {
-  if (colWatcherTimer) {
-    clearInterval(colWatcherTimer);
-    colWatcherTimer = null;
+export function stopOsuExitWatcher() {
+  if (osuWatcherTimer) {
+    clearInterval(osuWatcherTimer);
+    osuWatcherTimer = null;
   }
-  colWatcherSawOsu = false;
+  osuWatcherSawOsu = false;
+  osuWatcherCallback = null;
 }
+
+export const startCollectionSyncWatcher = startOsuExitWatcher;
+export const stopCollectionSyncWatcher = stopOsuExitWatcher;
 
 

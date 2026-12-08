@@ -245,6 +245,7 @@
       <span id="hotkeyBadge" class="badge"></span>
       <button id="btnLaunchTosu" style="display:none;font-size:12px;padding:4px 9px;" data-i18n="launchTosu">启动 tosu</button>
       <span id="overrideBadge" class="badge">0 个原谱已覆写</span>
+      <button id="btnFinalizeStaged" style="display:none;font-size:12px;padding:4px 9px;"></button>
       <button id="btnRestoreAll" disabled data-i18n="restoreAll">一键还原全部原谱</button>
       <button id="btnLang" title="Switch Language / 切换语言">EN</button>
       <button id="btnSettings" data-i18n="settings">设置</button>
@@ -304,6 +305,7 @@
           </div>
           <div class="pills" id="ratePills"></div>
           <div class="options">
+            <label class="chk"><input id="chkAutoRate" type="checkbox" /> <span data-i18n="autoRateLabel">自动倍速模式（切图自动制作替换，打完自动还原，退 osu! 后整理副本）</span></label>
             <label class="chk"><input id="chkKeepPitch" type="checkbox" /> <span data-i18n="keepPitch">保持音调（不勾选则类似 DT/Etterna 变调）</span></label>
             <label class="chk" id="wrapScaleArOd"><input id="chkScaleArOd" type="checkbox" /> <span data-i18n="scaleArOd">联动缩放 AR / OD（非 mania 模式）</span></label>
             <label class="chk"><input id="chkInPlace" type="checkbox" checked /> <span data-i18n="inPlace">同时原地覆写原谱（免 F5 立刻游玩）</span></label>
@@ -373,6 +375,13 @@
       <div id="hkWarn" class="hk-warn" style="display:none;"></div>
     </div>
     <div class="field">
+      <label class="chk"><input id="cfgRestoreAfterPlay" type="checkbox" /> <span data-i18n="cfgRestoreAfterPlay">游玩结束后立即还原原谱并恢复原时间戳（避免触发 osu! 自动刷新）</span></label>
+    </div>
+    <div class="field">
+      <label data-i18n="cfgAutoRateDebounceLabel">自动倍速切图防抖延迟（毫秒，快速滚图自动取消旧任务）</label>
+      <input id="cfgAutoRateDebounceMs" type="number" min="0" max="3000" step="50" value="400" style="width:120px;" />
+    </div>
+    <div class="field">
       <label class="chk"><input id="cfgRestoreOnExit" type="checkbox" /> <span data-i18n="cfgRestoreOnExit">退出 fosu 时自动还原所有原地覆写的原谱（保留永久倍速版本）</span></label>
     </div>
     <div class="field" style="padding:10px 12px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
@@ -428,7 +437,15 @@
         cfgTosuDirLabel: 'tosu 目录（用于一键启动 tosu.exe）',
         cfgTosuDirPh: '例如 C:\\path\\to\\tosu',
         cfgTosuUrlLabel: 'tosu / gosumemory 接口地址',
+        cfgRestoreAfterPlay: '游玩结束后立即还原原谱并恢复原时间戳（避免触发 osu! 自动刷新）',
+        cfgAutoRateDebounceLabel: '自动倍速切图防抖延迟（毫秒，快速滚图自动取消旧任务）',
         cfgRestoreOnExit: '退出 fosu 时自动还原所有原地覆写的原谱（保留永久倍速版本）',
+        autoRateLabel: '自动倍速模式（切图自动制作替换，打完自动还原，退 osu! 后整理副本）',
+        badgeStaged: '待整理',
+        badgeDraft: '草稿',
+        finalizeBtn: (n) => `整理 ${n} 个待落盘副本`,
+        finalizeTip: 'osu! 关闭后可立即将暂存的倍速副本整理写入 Songs/ 并同步收藏夹',
+        finalizedOk: (m, d) => `已整理 ${m} 个倍速副本（清理 ${d} 个未游玩草稿）`,
         cancel: '取消',
         save: '保存',
         overrides: (n) => `${n} 个原谱已覆写`,
@@ -498,6 +515,7 @@
         hkActApply: '应用倍速',
         hkActRestore: '还原原谱',
         hkActTogglePitch: '切换音调',
+        hkActToggleAutoRate: '开关自动倍速',
         hkWarnTyping: '提示：字母/符号键在某些情况下可能触发 osu! 搜索框，建议优先使用方向键、F键或小键盘。',
         hkWarnOsu: '注意：Ctrl+Enter 在 osu! 会启动 Autoplay，Alt+Enter 可能切换全屏，建议更换其他按键。',
         hkWarnDup: (k) => `重复绑定了 ${k}，保存前请修改。`,
@@ -549,7 +567,15 @@
         cfgTosuDirLabel: 'tosu folder (for one-click Launch tosu)',
         cfgTosuDirPh: 'e.g. C:\\path\\to\\tosu',
         cfgTosuUrlLabel: 'tosu / gosumemory API URL',
+        cfgRestoreAfterPlay: 'Restore original .osu & timestamp right after play (prevents osu! auto-refresh)',
+        cfgAutoRateDebounceLabel: 'Auto-Rate switch debounce delay (ms; fast scrolling cancels stale jobs)',
         cfgRestoreOnExit: 'Automatically restore all in-place overrides on exit (keep rate copies)',
+        autoRateLabel: 'Auto-Rate mode (auto-apply on switch, restore after play, organize on exit)',
+        badgeStaged: 'Staged',
+        badgeDraft: 'Draft',
+        finalizeBtn: (n) => `Organize ${n} staged`,
+        finalizeTip: 'Write staged permanent copies into Songs/ and sync collections (requires osu! closed)',
+        finalizedOk: (m, d) => `Organized ${m} rate copy(ies) (cleaned ${d} unplayed draft(s))`,
         cancel: 'Cancel',
         save: 'Save',
         overrides: (n) => `${n} overridden`,
@@ -619,6 +645,7 @@
         hkActApply: 'Apply rate',
         hkActRestore: 'Restore original',
         hkActTogglePitch: 'Toggle pitch',
+        hkActToggleAutoRate: 'Toggle Auto-Rate',
         hkWarnTyping: 'Tip: Letter/symbol keys may trigger osu! beatmap search; Arrows, F-keys, or Numpad are safer.',
         hkWarnOsu: 'Warning: Ctrl+Enter starts Autoplay in osu! and Alt+Enter may toggle fullscreen.',
         hkWarnDup: (k) => `Duplicate hotkey: ${k}`,
@@ -651,6 +678,7 @@
     let currentRate = 1.20;
     let busy = false;
     let lastOverrides = [];
+    let lastStaged = { totalStaged: 0, keptCount: 0, discardableCount: 0 };
     let lastFollowState = 'detecting';
     let lastSongsData = null;
     let lastHotkeyStatus = null;
@@ -666,23 +694,24 @@
       { id: 'apply', i18n: 'hkActApply' },
       { id: 'restore', i18n: 'hkActRestore' },
       { id: 'togglePitch', i18n: 'hkActTogglePitch' },
+      { id: 'toggleAutoRate', i18n: 'hkActToggleAutoRate' },
     ];
 
     const FALLBACK_PRESETS = {
       arrows: {
         stepDown05: 'Alt+Left', stepUp05: 'Alt+Right',
         stepDown01: 'Alt+Down', stepUp01: 'Alt+Up',
-        apply: 'F6', restore: 'F7', togglePitch: 'Alt+F6',
+        apply: 'F6', restore: 'F7', togglePitch: 'Alt+F6', toggleAutoRate: 'Alt+F7',
       },
       numpad: {
         stepDown05: 'Alt+Num-', stepUp05: 'Alt+Num+',
         stepDown01: 'Alt+Num/', stepUp01: 'Alt+Num*',
-        apply: 'Alt+Num0', restore: 'Alt+Num.', togglePitch: 'Alt+Num9',
+        apply: 'Alt+Num0', restore: 'Alt+Num.', togglePitch: 'Alt+Num9', toggleAutoRate: 'Alt+Num8',
       },
       classic: {
         stepDown05: 'Ctrl+Alt+-', stepUp05: 'Ctrl+Alt+=',
         stepDown01: 'Ctrl+Alt+[', stepUp01: 'Ctrl+Alt+]',
-        apply: 'Ctrl+Alt+Enter', restore: 'Ctrl+Alt+R', togglePitch: 'Ctrl+Alt+P',
+        apply: 'Ctrl+Alt+Enter', restore: 'Ctrl+Alt+R', togglePitch: 'Ctrl+Alt+P', toggleAutoRate: 'Ctrl+Alt+A',
       },
     };
 
@@ -840,6 +869,7 @@
       $('shortcutHint').innerHTML = t('shortcutHtml');
       $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
       updateOverrideBadge(lastOverrides);
+      updateStagedBadge(lastStaged);
       renderFollowBadge(lastFollowState);
       renderHotkeyBadge(lastHotkeyStatus);
       renderOverlayStatus(lastOverlayStatus);
@@ -885,6 +915,20 @@
       b.textContent = t('overrides', count);
       b.className = count > 0 ? 'badge active' : 'badge';
       $('btnRestoreAll').disabled = count === 0;
+    }
+
+    function updateStagedBadge(summary) {
+      lastStaged = summary || { totalStaged: 0, keptCount: 0, discardableCount: 0 };
+      const btn = $('btnFinalizeStaged');
+      if (!btn) return;
+      const n = Number(lastStaged.keptCount || lastStaged.totalStaged || 0);
+      if (n > 0) {
+        btn.style.display = 'inline-block';
+        btn.textContent = t('finalizeBtn', n);
+        btn.title = t('finalizeTip');
+      } else {
+        btn.style.display = 'none';
+      }
     }
 
     function syncHudSelection() {
@@ -1026,9 +1070,12 @@
           const isActive = info.activeRateKey === v.rateKey;
           const flags = [v.keepPitch ? t('flagKeepPitch') : t('flagPitchShift')];
           if (v.scaleArOd) flags.push(t('flagScaleArOd'));
+          const stagedBadge = v.staged
+            ? `<span class="badge">${escapeHtml(v.keepOnExit === false ? t('badgeDraft') : t('badgeStaged'))}</span>`
+            : '';
           return `
             <tr>
-              <td><strong>${v.rateLabel}</strong> ${isActive ? `<span class="badge active">${escapeHtml(t('badgeCurrent'))}</span>` : ''}</td>
+              <td><strong>${v.rateLabel}</strong> ${isActive ? `<span class="badge active">${escapeHtml(t('badgeCurrent'))}</span>` : ''} ${stagedBadge}</td>
               <td>${escapeHtml(flags.join(' · '))}</td>
               <td title="${escapeHtml(v.versionFilename)}">${escapeHtml(v.versionFilename)}</td>
               <td style="font-family:monospace;font-size:12px;color:var(--muted);">${v.md5.slice(0, 10)}</td>
@@ -1105,6 +1152,7 @@
         });
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
+        if (data.staged) updateStagedBadge(data.staged);
         const cacheHint = data.result.audioCached ? t('cacheHit') : t('cacheMiss');
         const cs = data.result.collectionSync;
         if (cs?.pending && cs.collections?.length) {
@@ -1161,6 +1209,7 @@
         });
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
+        if (data.staged) updateStagedBadge(data.staged);
         setStatus(t('restoredOne', data.result.keptVersions || 0), 'ok');
         loadSongs(false);
       } catch (err) {
@@ -1177,6 +1226,13 @@
 
     $('rateSlider').oninput = (e) => setRate(e.target.value);
     $('rateNumber').onchange = (e) => setRate(e.target.value);
+    $('chkAutoRate').onchange = () => {
+      api('/api/hud/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'setAutoRate', enabled: $('chkAutoRate').checked }),
+      }).catch((err) => setStatus(err.message, 'err'));
+    };
     $('chkKeepPitch').onchange = () => syncHudSelection();
     $('chkScaleArOd').onchange = () => syncHudSelection();
     $('chkInPlace').onchange = () => syncHudSelection();
@@ -1196,10 +1252,27 @@
         body: JSON.stringify({ folder: currentMap.folder }),
       }).catch((e) => setStatus(e.message, 'err'));
     };
+    $('btnFinalizeStaged').onclick = async () => {
+      try {
+        const data = await api('/api/finalize-staged', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        updateOverrideBadge(data.activeOverrides);
+        updateStagedBadge(data.staged);
+        if (currentMap) await selectBeatmap(currentMap.path);
+        setStatus(t('finalizedOk', data.finalized.materialized.length, data.finalized.discarded.length), 'ok');
+        loadSongs(false);
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    };
     $('btnRestoreAll').onclick = async () => {
       try {
         const data = await api('/api/restore-all', { method: 'POST' });
         updateOverrideBadge(data.activeOverrides);
+        if (data.staged) updateStagedBadge(data.staged);
         if (currentMap) await selectBeatmap(currentMap.path);
         setStatus(t('restoredAll', data.restored.length), 'ok');
         loadSongs(false);
@@ -1220,6 +1293,8 @@
       $('cfgTosuDir').value = config.tosuDir || '';
       $('cfgTosuUrl').value = config.tosuUrl || 'http://127.0.0.1:24050';
       $('cfgGlobalHotkeys').checked = config.globalHotkeys !== false;
+      $('cfgRestoreAfterPlay').checked = config.restoreAfterPlay !== false;
+      $('cfgAutoRateDebounceMs').value = Number(config.autoRateDebounceMs ?? 400);
       $('cfgRestoreOnExit').checked = config.restoreOnExit !== false;
       draftBindings = { ...FALLBACK_PRESETS.arrows, ...(config.hotkeyBindings || {}) };
       recordingActionId = null;
@@ -1273,6 +1348,8 @@
             tosuUrl: $('cfgTosuUrl').value.trim() || 'http://127.0.0.1:24050',
             globalHotkeys: $('cfgGlobalHotkeys').checked,
             hotkeyBindings: { ...draftBindings },
+            restoreAfterPlay: $('cfgRestoreAfterPlay').checked,
+            autoRateDebounceMs: Math.max(0, Number($('cfgAutoRateDebounceMs').value) || 400),
             restoreOnExit: $('cfgRestoreOnExit').checked,
           }),
         });
@@ -1417,6 +1494,13 @@
           if (typeof snap.keepPitch === 'boolean' && $('chkKeepPitch').checked !== snap.keepPitch) {
             $('chkKeepPitch').checked = snap.keepPitch;
           }
+          if (typeof snap.autoRate === 'boolean' && $('chkAutoRate').checked !== snap.autoRate) {
+            $('chkAutoRate').checked = snap.autoRate;
+            config.autoRate = snap.autoRate;
+          }
+          if (snap.stagedCount != null || snap.stagedTotal != null) {
+            updateStagedBadge({ keptCount: snap.stagedCount || 0, totalStaged: snap.stagedTotal || 0 });
+          }
           if (snap.messageAt && snap.messageAt !== lastHudMsgAt) {
             lastHudMsgAt = snap.messageAt;
             const msg = lang === 'zh' ? snap.messageZh : snap.messageEn;
@@ -1449,10 +1533,12 @@
       setStatus(t('ready'));
       const data = await api('/api/config');
       config = data.config;
+      $('chkAutoRate').checked = Boolean(config.autoRate);
       $('chkKeepPitch').checked = Boolean(config.keepPitch);
       $('chkScaleArOd').checked = Boolean(config.scaleArOd);
       $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
       updateOverrideBadge(data.activeOverrides);
+      updateStagedBadge(data.staged);
       renderHotkeyBadge(data.hotkeys);
       renderOverlayStatus(data.overlayStatus);
       if (config.songsDir) {

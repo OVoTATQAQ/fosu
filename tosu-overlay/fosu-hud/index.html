@@ -96,6 +96,11 @@
       background: rgba(61, 220, 151, 0.16);
       color: var(--ok);
     }
+    .pill.auto-on {
+      background: rgba(56, 189, 248, 0.2);
+      color: #67e8f9;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+    }
 
     .mid {
       display: flex;
@@ -168,6 +173,7 @@
         <span id="dot" class="dot offline"></span>
         <span>fosu</span>
         <span id="pitchBadge" class="pill"></span>
+        <span id="autoBadge" class="pill auto-on" style="display:none;">AUTO</span>
       </div>
       <div class="badges">
         <span id="bestBadge" class="pill ok" style="display:none;"></span>
@@ -213,6 +219,8 @@
         lblApply: '应用',
         lblRestore: '还原',
         lblPitch: '音调',
+        lblAuto: '自动',
+        autoBadge: '自动',
       },
       en: {
         offline: 'fosu offline (start fosu first)',
@@ -223,11 +231,13 @@
         keepPitch: 'Keep Pitch',
         best: (acc, miss) => `Best ${acc.toFixed(2)}%${miss === 0 ? ' FC' : ` (${miss}m)`}`,
         versions: (n) => `${n} saved rate(s)`,
-        keys: 'Alt+Left/Right ±0.05 · F6 Apply · F7 Restore',
+        keys: 'Alt+Left/Right ±0.05 · F6 Apply · F7 Restore · Alt+F7 Auto',
         keysOff: 'Global hotkeys disabled (enable in fosu Settings)',
         lblApply: 'Apply',
         lblRestore: 'Restore',
         lblPitch: 'Pitch',
+        lblAuto: 'Auto',
+        autoBadge: 'AUTO',
       },
     }[lang];
 
@@ -239,7 +249,8 @@
       }
       if (bindings.apply) parts.push(`${bindings.apply} ${TXT.lblApply}`);
       if (bindings.restore) parts.push(`${bindings.restore} ${TXT.lblRestore}`);
-      if (bindings.togglePitch) parts.push(`${bindings.togglePitch} ${TXT.lblPitch}`);
+      if (bindings.toggleAutoRate) parts.push(`${bindings.toggleAutoRate} ${TXT.lblAuto}`);
+      else if (bindings.togglePitch) parts.push(`${bindings.togglePitch} ${TXT.lblPitch}`);
       return parts.length > 0 ? parts.join(' · ') : TXT.keys;
     }
 
@@ -267,6 +278,7 @@
         $('rateText').textContent = '--';
         $('rateText').className = 'rate';
         $('pitchBadge').textContent = '';
+        $('autoBadge').style.display = 'none';
         $('activeBadge').textContent = 'OFFLINE';
         $('activeBadge').className = 'pill';
         $('bestBadge').style.display = 'none';
@@ -289,6 +301,12 @@
       $('rateText').className = isMatched ? 'rate matched' : 'rate';
 
       $('pitchBadge').textContent = s.keepPitch ? TXT.keepPitch : TXT.pitchShift;
+      if (s.autoRate) {
+        $('autoBadge').textContent = TXT.autoBadge;
+        $('autoBadge').style.display = 'inline-block';
+      } else {
+        $('autoBadge').style.display = 'none';
+      }
 
       if (bm && bm.activeRateKey) {
         $('activeBadge').textContent = TXT.override(Number(bm.activeRate).toFixed(2));

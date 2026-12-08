@@ -7,6 +7,7 @@ import {
   HOTKEY_PRESETS,
   normalizeHotkeyBindings,
 } from './hotkeyDefs.js';
+import { logInfo, logWarn } from './logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_PATH = path.join(__dirname, 'win-hotkeys.ps1');
@@ -115,8 +116,18 @@ export function startGlobalHotkeys(bindings, onHotkey, onStatusChange) {
             failed: msg.failed || [],
             error: (msg.registered || []).length === 0 ? 'Failed to register hotkeys (conflict with another app)' : null,
           };
+          if (status.error || status.failed.length > 0) {
+            logWarn('hotkeys', 'ready_partial_or_failed', {
+              registered: status.registered,
+              failed: status.failed,
+              error: status.error,
+            });
+          } else {
+            logInfo('hotkeys', 'ready', { registered: status.registered });
+          }
           onStatusChange?.(getHotkeyStatus());
         } else if (msg.type === 'hotkey') {
+          logInfo('hotkeys', 'triggered', { action: msg.action, delta: msg.delta });
           onHotkey?.(msg);
         }
       } catch {
@@ -138,6 +149,9 @@ export function startGlobalHotkeys(bindings, onHotkey, onStatusChange) {
       active: false,
       error: status.enabled ? (stderrBuf.trim() || `Hotkey helper exited (${code})`) : null,
     };
+    if (status.error) {
+      logWarn('hotkeys', 'helper_exited', { code, error: status.error });
+    }
     onStatusChange?.(getHotkeyStatus());
   });
 
@@ -152,6 +166,7 @@ export function startGlobalHotkeys(bindings, onHotkey, onStatusChange) {
       failed: [],
       error: err.message,
     };
+    logWarn('hotkeys', 'helper_error', { error: err });
     onStatusChange?.(getHotkeyStatus());
   });
 }

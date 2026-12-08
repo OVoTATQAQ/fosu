@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "test": "node test/run.js"
+    "test": "node test/run.js && node test/integration.js",
+    "test:unit": "node test/run.js",
+    "test:integration": "node test/integration.js",
+    "diagnose": "node src/diagnostics.js"
   }
 }

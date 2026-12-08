@@ -17,6 +17,7 @@ export const HOTKEY_ACTIONS = [
   { id: 'apply', action: 'apply', delta: 0, repeat: false },
   { id: 'restore', action: 'restore', delta: 0, repeat: false },
   { id: 'togglePitch', action: 'togglePitch', delta: 0, repeat: false },
+  { id: 'toggleAutoRate', action: 'toggleAutoRate', delta: 0, repeat: false },
 ];
 
 export const HOTKEY_PRESETS = {
@@ -29,6 +30,7 @@ export const HOTKEY_PRESETS = {
     apply: 'F6',
     restore: 'F7',
     togglePitch: 'Alt+F6',
+    toggleAutoRate: 'Alt+F7',
   },
   numpad: {
     stepDown05: 'Alt+Num-',
@@ -38,6 +40,7 @@ export const HOTKEY_PRESETS = {
     apply: 'Alt+Num0',
     restore: 'Alt+Num.',
     togglePitch: 'Alt+Num9',
+    toggleAutoRate: 'Alt+Num8',
   },
   classic: {
     stepDown05: 'Ctrl+Alt+-',
@@ -47,6 +50,7 @@ export const HOTKEY_PRESETS = {
     apply: 'Ctrl+Alt+Enter',
     restore: 'Ctrl+Alt+R',
     togglePitch: 'Ctrl+Alt+P',
+    toggleAutoRate: 'Ctrl+Alt+A',
   },
 };
 
