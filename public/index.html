@@ -192,11 +192,44 @@
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 18px 20px;
-      width: min(520px, 92vw);
+      width: min(580px, 94vw);
+      max-height: 90vh;
+      overflow-y: auto;
     }
     dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
     .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
     .field label { font-size: 12px; color: var(--muted); }
+    .hk-box {
+      padding: 10px 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .hk-presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .hk-presets button { font-size: 12px; padding: 4px 9px; }
+    .hk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+    .hk-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+    .hk-row .hk-label { color: var(--muted); white-space: nowrap; }
+    .hk-ctrl { display: flex; align-items: center; gap: 4px; }
+    .hk-btn {
+      min-width: 112px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-family: Consolas, monospace;
+      text-align: center;
+      background: var(--bg);
+    }
+    .hk-btn.recording {
+      border-color: var(--accent);
+      color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(255, 102, 170, 0.2);
+    }
+    .hk-btn.empty { color: var(--muted); }
+    .hk-clear { padding: 3px 7px; font-size: 12px; color: var(--muted); }
+    .hk-warn { font-size: 11px; color: var(--warn); line-height: 1.4; }
   </style>
 </head>
 <body>
@@ -209,6 +242,7 @@
     <div class="header-actions">
       <label class="chk" style="font-size:12px;"><input id="chkAutoFollow" type="checkbox" checked /> <span data-i18n="autoFollow">自动跟随当前谱面</span></label>
       <span id="followBadge" class="badge">检测中...</span>
+      <span id="hotkeyBadge" class="badge"></span>
       <button id="btnLaunchTosu" style="display:none;font-size:12px;padding:4px 9px;" data-i18n="launchTosu">启动 tosu</button>
       <span id="overrideBadge" class="badge">0 个原谱已覆写</span>
       <button id="btnRestoreAll" disabled data-i18n="restoreAll">一键还原全部原谱</button>
@@ -323,7 +357,31 @@
       <input id="cfgTosuUrl" type="text" placeholder="http://127.0.0.1:24050" />
     </div>
     <div class="field">
+      <label class="chk"><input id="cfgGlobalHotkeys" type="checkbox" /> <span data-i18n="cfgGlobalHotkeys">启用 Windows 全局热键（游戏内免切屏调速）</span></label>
+    </div>
+    <div id="hkEditorBox" class="field hk-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <label style="color:var(--text);font-weight:600;" data-i18n="hkSectionTitle">全局快捷键方案（点击按键即可重新录制）</label>
+      </div>
+      <div class="hk-presets">
+        <button id="btnPresetArrows" type="button" data-i18n="presetArrows">方向键 + F键（推荐）</button>
+        <button id="btnPresetNumpad" type="button" data-i18n="presetNumpad">小键盘方案</button>
+        <button id="btnPresetClassic" type="button" data-i18n="presetClassic">经典 Ctrl+Alt</button>
+      </div>
+      <div id="hkGrid" class="hk-grid"></div>
+      <div id="hkHint" style="font-size:11px;color:var(--muted);" data-i18n="hkRecordHint">点击任意按键后直接按下新组合键（Esc 取消，× 解绑）；推荐使用方向键/F键/小键盘，避免触发 osu! 搜索框。</div>
+      <div id="hkWarn" class="hk-warn" style="display:none;"></div>
+    </div>
+    <div class="field">
       <label class="chk"><input id="cfgRestoreOnExit" type="checkbox" /> <span data-i18n="cfgRestoreOnExit">退出 fosu 时自动还原所有原地覆写的原谱（保留永久倍速版本）</span></label>
+    </div>
+    <div class="field" style="padding:10px 12px;background:var(--panel-2);border:1px solid var(--border);border-radius:8px;">
+      <label style="color:var(--text);font-weight:600;" data-i18n="overlaySectionTitle">tosu 游戏内叠加层（fosu-hud）</label>
+      <div id="overlayStatusText" style="font-size:12px;color:var(--muted);line-height:1.5;"></div>
+      <div class="row" style="margin-top:6px;">
+        <button id="btnInstallOverlay" type="button" data-i18n="installOverlay">安装 / 更新到 tosu</button>
+        <button id="btnPreviewHud" type="button" data-i18n="previewHud">浏览器预览 HUD</button>
+      </div>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
       <button id="btnCloseSettings" data-i18n="cancel">取消</button>
@@ -405,6 +463,10 @@
         cacheHit: '（复用缓存音频）',
         cacheMiss: '（已生成新音频）',
         applied: (r, hint, fn) => `已应用 ${r}x ${hint}，并保存永久版本 ${fn}`,
+        appliedColPending: (r, hint, cols) =>
+          `已应用 ${r}x ${hint}（原谱属于收藏夹「${cols}」，当前局游玩后可能暂时移出收藏夹，退出 osu! 后会自动同步回该收藏夹）`,
+        appliedColSynced: (r, hint, cols) =>
+          `已应用 ${r}x ${hint}，并已同步到收藏夹「${cols}」`,
         confirmDelete: (k) => `确定删除 ${k} 的永久 .osu 文件（及未使用的音频）吗？`,
         deletedLocked: (k) => `已删除版本 ${k}（音频正被 osu! 占用暂未删除，切歌后可手动清理）`,
         deleted: (k) => `已删除版本 ${k}`,
@@ -421,6 +483,35 @@
         launchedTosu: '已启动 tosu，等待连接...',
         origLabel: '1.00x (原谱)',
         keepPitchSuffix: ' 保持音调',
+        cfgGlobalHotkeys: '启用 Windows 全局热键（游戏内免切屏调速）',
+        hkSectionTitle: '全局快捷键方案（点击按键即可重新录制）',
+        presetArrows: '方向键 + F键（推荐）',
+        presetNumpad: '小键盘方案',
+        presetClassic: '经典 Ctrl+Alt',
+        hkRecordHint: '点击按键后按下新组合键（Esc 取消，× 解绑）；推荐使用方向键 / F键 / 小键盘，避免触发 osu! 选歌搜索框。',
+        hkPressKey: '请按键...',
+        hkUnbound: '未绑定',
+        hkActStepDown05: '倍速 -0.05x',
+        hkActStepUp05: '倍速 +0.05x',
+        hkActStepDown01: '倍速 -0.01x',
+        hkActStepUp01: '倍速 +0.01x',
+        hkActApply: '应用倍速',
+        hkActRestore: '还原原谱',
+        hkActTogglePitch: '切换音调',
+        hkWarnTyping: '提示：字母/符号键在某些情况下可能触发 osu! 搜索框，建议优先使用方向键、F键或小键盘。',
+        hkWarnOsu: '注意：Ctrl+Enter 在 osu! 会启动 Autoplay，Alt+Enter 可能切换全屏，建议更换其他按键。',
+        hkWarnDup: (k) => `重复绑定了 ${k}，保存前请修改。`,
+        overlaySectionTitle: 'tosu 游戏内叠加层（fosu-hud）',
+        installOverlay: '安装 / 更新到 tosu',
+        previewHud: '浏览器预览 HUD',
+        hotkeyOn: '全局热键: 开',
+        hotkeyOff: '全局热键: 关',
+        hotkeyTip: '点击打开热键设置',
+        overlayNoDir: '请先在上方填写 tosu 目录，再点击安装。',
+        overlayNotInstalled: '尚未安装到 tosu/static/fosu-hud。点击下方按钮一键安装。',
+        overlayInstalledOn: (dir) => `已安装到 ${dir}。tosu.env 已开启游戏内叠加层；进 osu! 后按 Ctrl+Shift+Space 添加 fosu-hud 即可。`,
+        overlayInstalledOff: (dir) => `已安装到 ${dir}。提示：检测到 tosu.env 未开启 ENABLE_INGAME_OVERLAY=true，请在 tosu 设置中开启并重启 tosu，再在游戏内按 Ctrl+Shift+Space 添加 fosu-hud。`,
+        overlayInstallOk: '已安装 fosu-hud 到 tosu/static/fosu-hud！',
         locale: 'zh-CN',
         switchLabel: 'EN',
       },
@@ -493,6 +584,10 @@
         cacheHit: '(cached audio)',
         cacheMiss: '(new audio)',
         applied: (r, hint, fn) => `Applied ${r}x ${hint}, saved ${fn}`,
+        appliedColPending: (r, hint, cols) =>
+          `Applied ${r}x ${hint} (in collection "${cols}"; may leave collection during this osu! session after play, will auto-sync to collection.db once osu! closes)`,
+        appliedColSynced: (r, hint, cols) =>
+          `Applied ${r}x ${hint} and synced to collection "${cols}"`,
         confirmDelete: (k) => `Delete permanent .osu copy (and unused audio) for ${k}?`,
         deletedLocked: (k) => `Deleted ${k} (audio locked by osu!, clean up after switching maps)`,
         deleted: (k) => `Deleted ${k}`,
@@ -509,6 +604,35 @@
         launchedTosu: 'Launched tosu, waiting for connection...',
         origLabel: '1.00x (Original)',
         keepPitchSuffix: ' Keep pitch',
+        cfgGlobalHotkeys: 'Enable Windows global hotkeys (in-game without alt-tabbing)',
+        hkSectionTitle: 'Global Hotkeys (click any key to rebind)',
+        presetArrows: 'Arrows + F-Keys (Recommended)',
+        presetNumpad: 'Numpad',
+        presetClassic: 'Classic Ctrl+Alt',
+        hkRecordHint: 'Click a key button then press your shortcut (Esc cancels, × unbinds). Arrows / F-keys / Numpad avoid triggering osu! search.',
+        hkPressKey: 'Press key...',
+        hkUnbound: 'Unbound',
+        hkActStepDown05: 'Rate -0.05x',
+        hkActStepUp05: 'Rate +0.05x',
+        hkActStepDown01: 'Rate -0.01x',
+        hkActStepUp01: 'Rate +0.01x',
+        hkActApply: 'Apply rate',
+        hkActRestore: 'Restore original',
+        hkActTogglePitch: 'Toggle pitch',
+        hkWarnTyping: 'Tip: Letter/symbol keys may trigger osu! beatmap search; Arrows, F-keys, or Numpad are safer.',
+        hkWarnOsu: 'Warning: Ctrl+Enter starts Autoplay in osu! and Alt+Enter may toggle fullscreen.',
+        hkWarnDup: (k) => `Duplicate hotkey: ${k}`,
+        overlaySectionTitle: 'tosu In-Game Overlay (fosu-hud)',
+        installOverlay: 'Install / Update to tosu',
+        previewHud: 'Preview HUD in browser',
+        hotkeyOn: 'Global Hotkeys: ON',
+        hotkeyOff: 'Global Hotkeys: OFF',
+        hotkeyTip: 'Click to customize hotkeys',
+        overlayNoDir: 'Set your tosu folder above first, then click Install.',
+        overlayNotInstalled: 'Not installed in tosu/static/fosu-hud yet. Click below to install.',
+        overlayInstalledOn: (dir) => `Installed to ${dir}. In-game overlay is enabled in tosu.env; press Ctrl+Shift+Space in osu! and add fosu-hud.`,
+        overlayInstalledOff: (dir) => `Installed to ${dir}. Note: ENABLE_INGAME_OVERLAY=true is not enabled in tosu.env yet—enable it in tosu settings, restart tosu, then press Ctrl+Shift+Space in osu! to add fosu-hud.`,
+        overlayInstallOk: 'Installed fosu-hud to tosu/static/fosu-hud!',
         locale: 'en-US',
         switchLabel: '中文',
       },
@@ -529,8 +653,177 @@
     let lastOverrides = [];
     let lastFollowState = 'detecting';
     let lastSongsData = null;
+    let lastHotkeyStatus = null;
+    let lastOverlayStatus = null;
 
     const $ = (id) => document.getElementById(id);
+
+    const HK_FIELDS = [
+      { id: 'stepDown05', i18n: 'hkActStepDown05' },
+      { id: 'stepUp05', i18n: 'hkActStepUp05' },
+      { id: 'stepDown01', i18n: 'hkActStepDown01' },
+      { id: 'stepUp01', i18n: 'hkActStepUp01' },
+      { id: 'apply', i18n: 'hkActApply' },
+      { id: 'restore', i18n: 'hkActRestore' },
+      { id: 'togglePitch', i18n: 'hkActTogglePitch' },
+    ];
+
+    const FALLBACK_PRESETS = {
+      arrows: {
+        stepDown05: 'Alt+Left', stepUp05: 'Alt+Right',
+        stepDown01: 'Alt+Down', stepUp01: 'Alt+Up',
+        apply: 'F6', restore: 'F7', togglePitch: 'Alt+F6',
+      },
+      numpad: {
+        stepDown05: 'Alt+Num-', stepUp05: 'Alt+Num+',
+        stepDown01: 'Alt+Num/', stepUp01: 'Alt+Num*',
+        apply: 'Alt+Num0', restore: 'Alt+Num.', togglePitch: 'Alt+Num9',
+      },
+      classic: {
+        stepDown05: 'Ctrl+Alt+-', stepUp05: 'Ctrl+Alt+=',
+        stepDown01: 'Ctrl+Alt+[', stepUp01: 'Ctrl+Alt+]',
+        apply: 'Ctrl+Alt+Enter', restore: 'Ctrl+Alt+R', togglePitch: 'Ctrl+Alt+P',
+      },
+    };
+
+    let draftBindings = { ...FALLBACK_PRESETS.arrows };
+    let recordingActionId = null;
+    let savedInDialog = false;
+
+    const CODE_TO_KEY = {
+      ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
+      Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End',
+      PageUp: 'PageUp', PageDown: 'PageDown',
+      Enter: 'Enter', NumpadEnter: 'Enter', Backspace: 'Backspace', Tab: 'Tab', Space: 'Space', Pause: 'Pause',
+      Numpad0: 'Num0', Numpad1: 'Num1', Numpad2: 'Num2', Numpad3: 'Num3', Numpad4: 'Num4',
+      Numpad5: 'Num5', Numpad6: 'Num6', Numpad7: 'Num7', Numpad8: 'Num8', Numpad9: 'Num9',
+      NumpadMultiply: 'Num*', NumpadAdd: 'Num+', NumpadSubtract: 'Num-', NumpadDecimal: 'Num.', NumpadDivide: 'Num/',
+      Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
+      Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Backquote: '`',
+    };
+
+    function eventToHotkeyString(e) {
+      const code = e.code || '';
+      if (/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code)) return null;
+      let key = CODE_TO_KEY[code];
+      if (!key && /^F([1-9]|1[0-2])$/.test(code)) key = code;
+      if (!key && /^Key([A-Z])$/.test(code)) key = code.slice(3);
+      if (!key && /^Digit([0-9])$/.test(code)) key = code.slice(5);
+      if (!key) return null;
+
+      const mods = [];
+      if (e.ctrlKey) mods.push('Ctrl');
+      if (e.altKey) mods.push('Alt');
+      if (e.shiftKey) mods.push('Shift');
+      if (e.metaKey) mods.push('Win');
+      return mods.length > 0 ? `${mods.join('+')}+${key}` : key;
+    }
+
+    function formatBindingsTooltip(bindings) {
+      if (!bindings) return t('hotkeyTip');
+      const parts = HK_FIELDS
+        .filter((f) => bindings[f.id])
+        .map((f) => `${t(f.i18n)}: ${bindings[f.id]}`);
+      return parts.length > 0 ? `${parts.join(' | ')} (${t('hotkeyTip')})` : t('hotkeyTip');
+    }
+
+    function validateDraftBindings() {
+      const seen = new Map();
+      const warns = [];
+      let hasTyping = false;
+      let hasOsuConflict = false;
+      for (const f of HK_FIELDS) {
+        const v = (draftBindings[f.id] || '').trim();
+        if (!v) continue;
+        const lower = v.toLowerCase();
+        if (seen.has(lower)) {
+          warns.push(t('hkWarnDup', v));
+        } else {
+          seen.set(lower, f.id);
+        }
+        if (lower === 'ctrl+enter' || lower === 'alt+enter') hasOsuConflict = true;
+        const lastKey = v.split('+').pop() || '';
+        if (/^[A-Z0-9\-\=\[\];',\.\/\\`]$/.test(lastKey)) hasTyping = true;
+      }
+      if (hasOsuConflict) warns.push(t('hkWarnOsu'));
+      if (hasTyping) warns.push(t('hkWarnTyping'));
+      const warnEl = $('hkWarn');
+      if (warnEl) {
+        warnEl.textContent = warns.join(' ');
+        warnEl.style.display = warns.length > 0 ? 'block' : 'none';
+      }
+    }
+
+    function renderHotkeyEditor() {
+      const grid = $('hkGrid');
+      if (!grid) return;
+      grid.innerHTML = '';
+      for (const f of HK_FIELDS) {
+        const val = draftBindings[f.id] || '';
+        const isRec = recordingActionId === f.id;
+        const row = document.createElement('div');
+        row.className = 'hk-row';
+        row.innerHTML = `
+          <span class="hk-label">${escapeHtml(t(f.i18n))}</span>
+          <div class="hk-ctrl">
+            <button type="button" class="hk-btn${isRec ? ' recording' : ''}${!val && !isRec ? ' empty' : ''}" data-hk="${f.id}">
+              ${escapeHtml(isRec ? t('hkPressKey') : (val || t('hkUnbound')))}
+            </button>
+            <button type="button" class="hk-clear" data-clear="${f.id}" title="Clear">×</button>
+          </div>
+        `;
+        grid.appendChild(row);
+      }
+      grid.querySelectorAll('[data-hk]').forEach((btn) => {
+        btn.onclick = () => {
+          recordingActionId = recordingActionId === btn.dataset.hk ? null : btn.dataset.hk;
+          renderHotkeyEditor();
+        };
+      });
+      grid.querySelectorAll('[data-clear]').forEach((btn) => {
+        btn.onclick = () => {
+          draftBindings[btn.dataset.clear] = '';
+          if (recordingActionId === btn.dataset.clear) recordingActionId = null;
+          renderHotkeyEditor();
+        };
+      });
+      validateDraftBindings();
+    }
+
+    function renderHotkeyBadge(hk) {
+      lastHotkeyStatus = hk || lastHotkeyStatus;
+      const b = $('hotkeyBadge');
+      if (!b) return;
+      b.style.cursor = 'pointer';
+      const bindings = (lastHotkeyStatus && lastHotkeyStatus.bindings) || config.hotkeyBindings;
+      if (lastHotkeyStatus && lastHotkeyStatus.active) {
+        b.textContent = t('hotkeyOn');
+        b.className = 'badge active';
+        const extra = (lastHotkeyStatus.failed || []).length > 0
+          ? ` (conflict: ${lastHotkeyStatus.failed.join(', ')})`
+          : '';
+        b.title = formatBindingsTooltip(bindings) + extra;
+      } else {
+        b.textContent = t('hotkeyOff');
+        b.className = 'badge';
+        b.title = (lastHotkeyStatus && lastHotkeyStatus.error) || formatBindingsTooltip(bindings);
+      }
+    }
+
+    function renderOverlayStatus(st) {
+      lastOverlayStatus = st || lastOverlayStatus;
+      const el = $('overlayStatusText');
+      if (!el) return;
+      if (!lastOverlayStatus || !lastOverlayStatus.available) {
+        el.textContent = t('overlayNoDir');
+      } else if (!lastOverlayStatus.installed) {
+        el.textContent = t('overlayNotInstalled');
+      } else if (lastOverlayStatus.ingameOverlayEnabled) {
+        el.textContent = t('overlayInstalledOn', lastOverlayStatus.targetDir);
+      } else {
+        el.textContent = t('overlayInstalledOff', lastOverlayStatus.targetDir);
+      }
+    }
 
     function applyLanguage() {
       document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -548,6 +841,9 @@
       $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
       updateOverrideBadge(lastOverrides);
       renderFollowBadge(lastFollowState);
+      renderHotkeyBadge(lastHotkeyStatus);
+      renderOverlayStatus(lastOverlayStatus);
+      renderHotkeyEditor();
       if (lastSongsData) renderSongList(lastSongsData);
       else $('songCount').textContent = t('notLoaded');
       if (currentMap) renderBeatmap(currentMap);
@@ -591,7 +887,21 @@
       $('btnRestoreAll').disabled = count === 0;
     }
 
-    function setRate(val) {
+    function syncHudSelection() {
+      api('/api/hud/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'setRate',
+          rate: currentRate,
+          keepPitch: $('chkKeepPitch').checked,
+          scaleArOd: $('chkScaleArOd').checked,
+          inPlace: $('chkInPlace').checked,
+        }),
+      }).catch(() => {});
+    }
+
+    function setRate(val, notifyHud = true) {
       const n = Math.max(0.25, Math.min(4.0, Number(val) || 1.0));
       currentRate = Math.round(n * 100) / 100;
       const s = currentRate.toFixed(2);
@@ -601,6 +911,7 @@
       document.querySelectorAll('.pill').forEach((el) => {
         el.classList.toggle('current', Number(el.dataset.rate) === currentRate);
       });
+      if (notifyHud) syncHudSelection();
     }
 
     function renderPills() {
@@ -614,7 +925,7 @@
         btn.onclick = () => setRate(r);
         wrap.appendChild(btn);
       }
-      setRate(currentRate);
+      setRate(currentRate, false);
     }
 
     function renderSongList(data) {
@@ -776,6 +1087,10 @@
       $('btnApply').disabled = true;
       setStatus(t('generating', rate.toFixed(2)));
       try {
+        const useRawTarget =
+          lastFollowedPath &&
+          lastFollowedRawPath &&
+          currentMap.path.toLowerCase() === lastFollowedPath.toLowerCase();
         const data = await api('/api/apply', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -785,12 +1100,20 @@
             keepPitch,
             scaleArOd,
             inPlace: $('chkInPlace').checked,
+            inPlaceTargetPath: useRawTarget ? lastFollowedRawPath : undefined,
           }),
         });
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
         const cacheHint = data.result.audioCached ? t('cacheHit') : t('cacheMiss');
-        setStatus(t('applied', rate.toFixed(2), cacheHint, data.result.version.versionFilename), 'ok');
+        const cs = data.result.collectionSync;
+        if (cs?.pending && cs.collections?.length) {
+          setStatus(t('appliedColPending', rate.toFixed(2), cacheHint, cs.collections.join(', ')), 'ok');
+        } else if (cs?.synced && cs.addedCount > 0 && cs.collections?.length) {
+          setStatus(t('appliedColSynced', rate.toFixed(2), cacheHint, cs.collections.join(', ')), 'ok');
+        } else {
+          setStatus(t('applied', rate.toFixed(2), cacheHint, data.result.version.versionFilename), 'ok');
+        }
         loadSongs(false);
       } catch (err) {
         setStatus(err.message, 'err');
@@ -854,6 +1177,9 @@
 
     $('rateSlider').oninput = (e) => setRate(e.target.value);
     $('rateNumber').onchange = (e) => setRate(e.target.value);
+    $('chkKeepPitch').onchange = () => syncHudSelection();
+    $('chkScaleArOd').onchange = () => syncHudSelection();
+    $('chkInPlace').onchange = () => syncHudSelection();
     $('btnApply').onclick = () => doApply();
     $('btnRestore').onclick = () => doRestore();
     $('btnRefreshSongs').onclick = () => loadSongs(true);
@@ -888,14 +1214,52 @@
       searchTimer = setTimeout(() => loadSongs(false), 180);
     };
 
-    $('btnSettings').onclick = () => {
+    function openSettingsDialog() {
       $('cfgOsuDir').value = config.osuDir || '';
       $('cfgSongsDir').value = config.songsDir || '';
       $('cfgTosuDir').value = config.tosuDir || '';
       $('cfgTosuUrl').value = config.tosuUrl || 'http://127.0.0.1:24050';
+      $('cfgGlobalHotkeys').checked = config.globalHotkeys !== false;
       $('cfgRestoreOnExit').checked = config.restoreOnExit !== false;
+      draftBindings = { ...FALLBACK_PRESETS.arrows, ...(config.hotkeyBindings || {}) };
+      recordingActionId = null;
+      savedInDialog = false;
+      renderHotkeyEditor();
+      renderOverlayStatus(lastOverlayStatus);
+      api('/api/hotkeys/pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused: true }),
+      }).catch(() => {});
       $('settingsDialog').showModal();
-    };
+    }
+
+    $('btnSettings').onclick = openSettingsDialog;
+    $('hotkeyBadge').onclick = openSettingsDialog;
+
+    function applyPreset(name) {
+      const presets = (lastHotkeyStatus && lastHotkeyStatus.presets) || FALLBACK_PRESETS;
+      if (presets[name]) {
+        draftBindings = { ...presets[name] };
+        recordingActionId = null;
+        renderHotkeyEditor();
+      }
+    }
+    $('btnPresetArrows').onclick = () => applyPreset('arrows');
+    $('btnPresetNumpad').onclick = () => applyPreset('numpad');
+    $('btnPresetClassic').onclick = () => applyPreset('classic');
+
+    $('settingsDialog').addEventListener('close', () => {
+      recordingActionId = null;
+      if (!savedInDialog) {
+        api('/api/hotkeys/pause', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paused: false }),
+        }).catch(() => {});
+      }
+    });
+
     $('btnCloseSettings').onclick = () => $('settingsDialog').close();
     $('btnSaveSettings').onclick = async () => {
       try {
@@ -907,10 +1271,15 @@
             songsDir: $('cfgSongsDir').value.trim(),
             tosuDir: $('cfgTosuDir').value.trim(),
             tosuUrl: $('cfgTosuUrl').value.trim() || 'http://127.0.0.1:24050',
+            globalHotkeys: $('cfgGlobalHotkeys').checked,
+            hotkeyBindings: { ...draftBindings },
             restoreOnExit: $('cfgRestoreOnExit').checked,
           }),
         });
         config = data.config;
+        savedInDialog = true;
+        renderHotkeyBadge(data.hotkeys);
+        renderOverlayStatus(data.overlayStatus);
         $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
         $('settingsDialog').close();
         await loadSongs(true);
@@ -921,7 +1290,31 @@
       }
     };
 
+    $('btnInstallOverlay').onclick = async () => {
+      try {
+        const typedDir = $('cfgTosuDir').value.trim();
+        if (typedDir && typedDir !== config.tosuDir) {
+          const saved = await api('/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tosuDir: typedDir }),
+          });
+          config = saved.config;
+        }
+        const data = await api('/api/install-tosu-overlay', { method: 'POST' });
+        renderOverlayStatus(data.overlayStatus);
+        setStatus(t('overlayInstallOk'), 'ok');
+      } catch (err) {
+        setStatus(err.message, 'err');
+      }
+    };
+
+    $('btnPreviewHud').onclick = () => {
+      window.open(`/hud?lang=${lang}`, '_blank', 'width=480,height=200');
+    };
+
     let lastFollowedPath = null;
+    let lastFollowedRawPath = null;
     let pollInFlight = false;
 
     async function pollNowPlaying() {
@@ -941,6 +1334,9 @@
           launchBtn.style.display = config.tosuDir ? 'inline-block' : 'none';
         }
 
+        if (np.path) {
+          lastFollowedRawPath = np.rawPath || np.path;
+        }
         if (np.path && np.path !== lastFollowedPath) {
           lastFollowedPath = np.path;
           if (!currentMap || currentMap.path.toLowerCase() !== np.path.toLowerCase()) {
@@ -976,8 +1372,25 @@
       }
     };
 
-    // Keyboard shortcuts (when not typing in an input)
+    // Keyboard shortcuts (capture hotkey recording first, then normal in-page shortcuts)
     window.addEventListener('keydown', (e) => {
+      if (recordingActionId) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code === 'Escape') {
+          recordingActionId = null;
+          renderHotkeyEditor();
+          return;
+        }
+        const combo = eventToHotkeyString(e);
+        if (combo) {
+          draftBindings[recordingActionId] = combo;
+          recordingActionId = null;
+          renderHotkeyEditor();
+        }
+        return;
+      }
+      if ($('settingsDialog').open) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (!currentMap) return;
@@ -987,7 +1400,48 @@
       else if (e.key === ']') { e.preventDefault(); setRate(currentRate + 0.01); }
       else if (e.key === 'Enter') { e.preventDefault(); doApply(); }
       else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); doRestore(); }
-    });
+    }, true);
+
+    let lastHudMsgAt = 0;
+    let lastHudActiveKey = null;
+
+    function connectHudStream() {
+      const es = new EventSource('/api/hud/stream');
+      es.onmessage = async (ev) => {
+        try {
+          const snap = JSON.parse(ev.data);
+          renderHotkeyBadge(snap.hotkeys);
+          if (snap.targetRate != null && Math.abs(snap.targetRate - currentRate) > 0.001) {
+            setRate(snap.targetRate, false);
+          }
+          if (typeof snap.keepPitch === 'boolean' && $('chkKeepPitch').checked !== snap.keepPitch) {
+            $('chkKeepPitch').checked = snap.keepPitch;
+          }
+          if (snap.messageAt && snap.messageAt !== lastHudMsgAt) {
+            lastHudMsgAt = snap.messageAt;
+            const msg = lang === 'zh' ? snap.messageZh : snap.messageEn;
+            if (msg) setStatus(msg, snap.messageType === 'err' ? 'err' : (snap.messageType === 'ok' ? 'ok' : ''));
+          }
+          const activeKey = snap.beatmap ? `${snap.beatmap.path}|${snap.beatmap.activeRateKey || ''}|${snap.beatmap.versionCount}` : null;
+          if (snap.beatmap && activeKey !== lastHudActiveKey) {
+            lastHudActiveKey = activeKey;
+            if (!busy) {
+              const info = await api(`/api/beatmap?path=${encodeURIComponent(snap.beatmap.path)}`);
+              renderBeatmap(info);
+              const cfgData = await api('/api/config');
+              updateOverrideBadge(cfgData.activeOverrides);
+              loadSongs(false);
+            }
+          }
+        } catch {
+          // ignore transient parse/sync error
+        }
+      };
+      es.onerror = () => {
+        try { es.close(); } catch {}
+        setTimeout(connectHudStream, 3000);
+      };
+    }
 
     async function init() {
       renderPills();
@@ -999,11 +1453,14 @@
       $('chkScaleArOd').checked = Boolean(config.scaleArOd);
       $('osuDirHint').textContent = config.songsDir ? `Songs: ${config.songsDir}` : t('songsUnset');
       updateOverrideBadge(data.activeOverrides);
+      renderHotkeyBadge(data.hotkeys);
+      renderOverlayStatus(data.overlayStatus);
       if (config.songsDir) {
         await loadSongs(false);
       }
       pollNowPlaying();
       setInterval(pollNowPlaying, 1000);
+      connectHudStream();
     }
     init().catch((err) => setStatus(err.message, 'err'));
   </script>

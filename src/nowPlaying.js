@@ -150,6 +150,7 @@ async function queryWindowTitle(songsDir) {
       source: 'window-title',
       title,
       path: matched ? resolveToOriginalIfGenerated(matched) : null,
+      rawPath: matched ? path.resolve(matched) : null,
     };
   } catch {
     return null;
@@ -173,6 +174,7 @@ export async function getNowPlaying() {
       connected: true,
       source: 'window-title',
       path: win.path,
+      rawPath: win.rawPath,
       windowTitle: win.title,
       hint: win.path ? undefined : '选歌界面无法通过窗口标题识别，进图后会自动同步（或启动 tosu 实时跟随）',
     };

@@ -12,9 +12,11 @@ Combines in-place beatmap replacement (no `F5` reload needed) with permanent rat
 
 - **Instant Play (No `F5`) + Permanent Copies**: Every rate change writes **identical bytes (same MD5)** to both the original `.osu` file (playable immediately without pressing `F5`) and a standalone copy `[Diff 1.20x].osu` in the same folder.
 - **Seamless Local Score Preservation**: Restoring the original leaves ranked/local scores untouched. On next launch, osu! detects `[Diff 1.20x].osu` with the exact same MD5 as the in-place override, so scores played earlier carry over automatically.
+- **Automatic Collection Sync (`collection.db`)**: Permanent rate copies automatically inherit the original beatmap's osu! collections (with backups, round-trip validation, and atomic writes). If `osu!.exe` is running, fosu defers writing and automatically syncs right after osu! exits so your edits are never overwritten.
 - **Auto Backup & Restore**: Automatically backs up the original `.osu` to `data/backups/` on first rate change. Supports single-map restore, restore all, and auto-restore on exit (while keeping all generated permanent rate copies).
 - **Aggregated Local Scores**: Read-only parser for osu!'s `scores.db` showing Acc, score, combo, judgements, and timestamps across the original and all generated rates in one table.
 - **Auto-Follow Selected Beatmap**: Connects to `tosu` (`/json/v2`, compatible with `gosumemory` `/json`) for real-time song-select tracking, falling back to reading the `osu!.exe` window title (during play/edit). Includes a one-click **Launch tosu** button.
+- **In-Game Overlay + Windows Global Hotkeys**: Ships with a `tosu` counter (`tosu-overlay/fosu-hud/`) and Win32 `RegisterHotKey` global shortcuts so you can adjust rates, apply, restore, and toggle pitch without alt-tabbing out of osu!. Displays live target rate, override state, and best local Acc in Song Select, and auto-fades out during gameplay.
 - **Recursive Scan & UTF-8 Display**: Scans nested category folders and symlinks under `Songs/`. Reads UTF-8 `[Metadata]` from `.osu` files directly to avoid mojibake from GBK-mangled filenames on disk.
 - **Audio Cache & Lock Tolerance**: Generates separate rate-adjusted audio via `ffmpeg` (pitch shift or keep-pitch `atempo` chain) and reuses cached files for matching rates. If osu! locks an audio file (`EBUSY`) when deleting a rate copy, the `.osu` version is still removed cleanly with a notice.
 - **Bilingual UI (ZH / EN)**: One-click Simplified Chinese / English toggle in the top bar, auto-detecting browser language on first visit and saving your preference in `localStorage`.
@@ -43,12 +45,30 @@ Open `http://127.0.0.1:3721` in your browser, click **Settings** in the top-righ
 
 ## Keyboard Shortcuts
 
-When not focused in a text input:
+### Windows Global Hotkeys (in-game without alt-tabbing; customizable in Settings)
+
+Defaults to the **Arrows + F-Keys** preset (non-typing keys, so they **never trigger osu!'s beatmap search box**):
+
+- `Alt + Left` / `Alt + Right`: Adjust target rate by `±0.05x`
+- `Alt + Down` / `Alt + Up`: Adjust target rate by `±0.01x`
+- `F6`: Apply target rate to the currently selected beatmap & save permanent copy
+- `F7`: Restore original beatmap (keep permanent rate copies)
+- `Alt + F6`: Toggle Keep Pitch / Pitch Shift
+
+Click the **Global Hotkeys** badge or **Settings** in the top bar to switch presets (**Arrows + F-Keys**, **Numpad**, **Classic Ctrl+Alt**) or click any action to record a custom shortcut — changes apply immediately and update the HUD legend automatically.
+
+### Web UI Shortcuts (when not focused in a text input)
 
 - `-` / `=`: Adjust rate by `±0.05x`
 - `[` / `]`: Adjust rate by `±0.01x`
 - `Enter`: Apply current rate & save permanent copy
 - `R`: Restore original beatmap (keep permanent rate copies)
+
+## Installing the tosu In-Game Overlay (`fosu-hud`)
+
+1. Open **Settings** in the web UI, set your `tosu` folder, and click **Install / Update to tosu** (copies files into `<tosu>/static/fosu-hud`).
+2. Make sure `ENABLE_INGAME_OVERLAY=true` is enabled in `<tosu>/tosu.env` and restart `tosu`.
+3. Inside osu!, press `Ctrl + Shift + Space` to open tosu's overlay menu and add **`fosu-hud`** (you can also preview it in a browser or OBS at `http://127.0.0.1:3721/hud`).
 
 ## Running Tests
 
@@ -60,14 +80,20 @@ npm test
 
 ```text
 fosu/
-├── public/index.html   # Single-file Web UI
+├── public/index.html             # Single-file Web UI
+├── tosu-overlay/fosu-hud/        # tosu in-game HUD counter (metadata.txt + index.html)
 ├── src/
-│   ├── server.js       # Local HTTP server & auto-restore on exit
-│   ├── manager.js      # Backup/restore, recursive Songs scan, versions & scores
-│   ├── osuParser.js    # Deterministic .osu rate transform & MD5 calculation
-│   ├── audio.js        # FFmpeg rate audio generation & caching
-│   ├── scoresDb.js     # Read-only osu! scores.db binary parser
-│   └── nowPlaying.js   # tosu / window title beatmap detection
-├── test/run.js         # Automated tests
-└── start.bat           # Windows quick-launch script
+│   ├── server.js                 # Local HTTP / SSE server & auto-restore on exit
+│   ├── hudController.js          # Shared HUD state, SSE stream & global hotkey actions
+│   ├── hotkeys.js                # Windows global hotkey manager
+│   ├── hotkeyDefs.js             # Hotkey parser, presets & default bindings
+│   ├── win-hotkeys.ps1           # Win32 RegisterHotKey helper script
+│   ├── manager.js                # Backup/restore, Songs scan, overlay installer & scores
+│   ├── osuParser.js              # Deterministic .osu rate transform & MD5 calculation
+│   ├── audio.js                  # FFmpeg rate audio generation & caching
+│   ├── scoresDb.js               # Read-only osu! scores.db binary parser
+│   ├── collectionDb.js           # Safe osu! collection.db reader/writer & collection sync
+│   └── nowPlaying.js             # tosu / window title beatmap detection
+├── test/run.js                   # Automated tests
+└── start.bat                     # Windows quick-launch script
 ```

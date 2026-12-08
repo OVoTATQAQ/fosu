@@ -1,6 +1,7 @@
 # Runtime data & local user config
 data/
 fosu.config.json
+.claude/
 
 # Dependencies & OS files
 node_modules/

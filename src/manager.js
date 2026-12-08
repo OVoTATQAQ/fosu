@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { formatRate, md5, parseOsuMetadata, sanitizeFilename, transformOsu } from './osuParser.js';
 import { generateRateAudio, getRateAudioFilename } from './audio.js';
 import { readScoresForHashes } from './scoresDb.js';
+import {
+  getCollectionsForHash,
+  inspectPendingCollectionSync,
+  isOsuRunning,
+  syncCollections,
+} from './collectionDb.js';
+import { DEFAULT_HOTKEY_BINDINGS, normalizeHotkeyBindings } from './hotkeyDefs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -43,6 +50,8 @@ export function loadConfig() {
     songsDir: '',
     tosuUrl: 'http://127.0.0.1:24050',
     tosuDir: '',
+    globalHotkeys: true,
+    hotkeyBindings: { ...DEFAULT_HOTKEY_BINDINGS },
     keepPitch: false,
     scaleArOd: false,
     restoreOnExit: true,
@@ -56,7 +65,11 @@ export function loadConfig() {
       saved = {};
     }
   }
-  const cfg = { ...defaults, ...saved };
+  const cfg = {
+    ...defaults,
+    ...saved,
+    hotkeyBindings: normalizeHotkeyBindings(saved.hotkeyBindings),
+  };
   if (!cfg.osuDir) {
     cfg.osuDir = detectOsuDir();
   }
@@ -69,6 +82,9 @@ export function loadConfig() {
 
 export function saveConfig(patch) {
   const next = { ...loadConfig(), ...patch };
+  if (patch.hotkeyBindings) {
+    next.hotkeyBindings = normalizeHotkeyBindings(patch.hotkeyBindings);
+  }
   if (patch.osuDir && !patch.songsDir) {
     const candidate = path.join(patch.osuDir, 'Songs');
     if (fs.existsSync(candidate)) next.songsDir = candidate;
@@ -101,6 +117,46 @@ function normalizePath(p) {
 
 function backupFileFor(osuPath) {
   return path.join(BACKUP_DIR, `${md5(osuPath.toLowerCase())}.osu.bak`);
+}
+
+function overrideBackupFileFor(targetPath) {
+  return path.join(BACKUP_DIR, `${md5(targetPath.toLowerCase())}.override.bak`);
+}
+
+/**
+ * Restore any active in-place override for a beatmap entry (either the original .osu
+ * or a highlighted permanent copy that was temporarily overwritten).
+ */
+function restoreActiveOverride(entry) {
+  let didRestore = false;
+
+  if (
+    entry.overrideTargetPath &&
+    entry.overrideTargetPath.toLowerCase() !== entry.originalPath.toLowerCase()
+  ) {
+    if (entry.overrideBackupPath && fs.existsSync(entry.overrideBackupPath)) {
+      if (fs.existsSync(entry.overrideTargetPath)) {
+        fs.writeFileSync(entry.overrideTargetPath, fs.readFileSync(entry.overrideBackupPath));
+        didRestore = true;
+      }
+      try { fs.unlinkSync(entry.overrideBackupPath); } catch {}
+    }
+  }
+
+  if (entry.backupPath && fs.existsSync(entry.backupPath) && fs.existsSync(entry.originalPath)) {
+    const origBuf = fs.readFileSync(entry.backupPath);
+    const curBuf = fs.readFileSync(entry.originalPath);
+    if (md5(curBuf) !== md5(origBuf)) {
+      fs.writeFileSync(entry.originalPath, origBuf);
+      didRestore = true;
+    }
+  }
+
+  entry.activeRateKey = null;
+  entry.activeRate = 1.0;
+  entry.overrideTargetPath = null;
+  entry.overrideBackupPath = null;
+  return didRestore;
 }
 
 function rateKeyFor(rate, keepPitch, scaleArOd) {
@@ -178,13 +234,13 @@ export async function applyRate(osuPath, rate, options = {}) {
   }
 
   const keepPitch = Boolean(options.keepPitch);
-  const scaleArOd = Boolean(options.scaleArOd);
   const inPlace = options.inPlace !== false;
 
   const state = loadState();
   const { origBuf, entry } = ensureBackup(state, abs);
   const origContent = origBuf.toString('utf8');
   const meta = parseOsuMetadata(origContent);
+  const scaleArOd = Boolean(options.scaleArOd) && meta.mode !== 3;
 
   if (!meta.audioFilename) {
     throw new Error('Original .osu is missing AudioFilename');
@@ -210,13 +266,64 @@ export async function applyRate(osuPath, rate, options = {}) {
   const versionFilename = buildVersionFilename(abs, transformed.newVersion);
   const versionPath = path.join(dir, versionFilename);
 
-  // Write identical bytes to both permanent file and (optionally) in-place original file
-  fs.writeFileSync(versionPath, transformed.buffer);
-  if (inPlace) {
-    fs.writeFileSync(abs, transformed.buffer);
+  // Resolve which file osu! currently has highlighted for in-place overwrite
+  const requestedTarget = options.inPlaceTargetPath ? normalizePath(options.inPlaceTargetPath) : abs;
+  const targetPath = fs.existsSync(requestedTarget) ? requestedTarget : abs;
+
+  // Write permanent rate version first (restore if it was previously overwritten by another rate)
+  if (
+    entry.overrideTargetPath &&
+    entry.overrideTargetPath.toLowerCase() === versionPath.toLowerCase()
+  ) {
+    restoreActiveOverride(entry);
   }
+  fs.writeFileSync(versionPath, transformed.buffer);
 
   const key = rateKeyFor(numRate, keepPitch, scaleArOd);
+  let appliedInPlace = false;
+  let overrideTarget = null;
+
+  if (inPlace) {
+    if (targetPath.toLowerCase() === versionPath.toLowerCase()) {
+      // User is already highlighting this exact permanent version file; no extra overwrite needed
+      if (entry.overrideTargetPath) {
+        restoreActiveOverride(entry);
+      }
+      appliedInPlace = true;
+      overrideTarget = versionPath;
+    } else {
+      // If a different file was previously overridden for this map, restore it cleanly first
+      if (
+        entry.overrideTargetPath &&
+        entry.overrideTargetPath.toLowerCase() !== targetPath.toLowerCase()
+      ) {
+        restoreActiveOverride(entry);
+      }
+
+      if (targetPath.toLowerCase() !== abs.toLowerCase()) {
+        const ovBak = overrideBackupFileFor(targetPath);
+        const alreadyBacked =
+          entry.overrideTargetPath &&
+          entry.overrideTargetPath.toLowerCase() === targetPath.toLowerCase() &&
+          entry.overrideBackupPath &&
+          fs.existsSync(entry.overrideBackupPath);
+        if (!alreadyBacked) {
+          fs.writeFileSync(ovBak, fs.readFileSync(targetPath));
+          entry.overrideBackupPath = ovBak;
+        }
+      } else {
+        entry.overrideBackupPath = null;
+      }
+
+      fs.writeFileSync(targetPath, transformed.buffer);
+      entry.overrideTargetPath = targetPath;
+      entry.activeRateKey = key;
+      entry.activeRate = Number(rateStr);
+      appliedInPlace = true;
+      overrideTarget = targetPath;
+    }
+  }
+
   entry.meta = meta;
   entry.versions[key] = {
     rateKey: key,
@@ -233,26 +340,47 @@ export async function applyRate(osuPath, rate, options = {}) {
     updatedAt: new Date().toISOString(),
   };
 
-  if (inPlace) {
-    entry.activeRateKey = key;
-    entry.activeRate = Number(rateStr);
-  }
-
   saveState(state);
+
+  let collectionSync = { collections: [], synced: false, pending: false, osuRunning: false, addedCount: 0 };
+  if (options.syncCollections !== false) {
+    try {
+      const cfg = loadConfig();
+      const collectionDbPath = cfg.osuDir ? path.join(cfg.osuDir, 'collection.db') : '';
+      const origCollections = getCollectionsForHash(collectionDbPath, entry.originalMd5);
+      if (origCollections.length > 0) {
+        const colRes = await syncCollectionsForState({
+          osuDir: cfg.osuDir,
+          skipOsuCheck: options.skipOsuCheck,
+        });
+        collectionSync = {
+          collections: origCollections,
+          synced: Boolean(colRes.synced),
+          pending: Boolean(colRes.pending),
+          osuRunning: Boolean(colRes.osuRunning),
+          addedCount: colRes.added ? colRes.added.length : 0,
+        };
+      }
+    } catch (err) {
+      collectionSync.error = err.message;
+    }
+  }
 
   return {
     originalPath: abs,
     originalMd5: entry.originalMd5,
-    inPlace,
+    inPlace: appliedInPlace,
+    overrideTargetPath: overrideTarget,
     activeRate: entry.activeRate,
     activeRateKey: entry.activeRateKey,
     audioCached: audioResult.cached,
+    collectionSync,
     version: entry.versions[key],
   };
 }
 
 /**
- * Restore the original .osu bytes from backup while keeping all generated permanent rate versions.
+ * Restore any overridden .osu bytes from backup while keeping all generated permanent rate versions.
  */
 export function restoreBeatmap(osuPath) {
   const abs = normalizePath(osuPath);
@@ -262,14 +390,12 @@ export function restoreBeatmap(osuPath) {
     return { restored: false, originalPath: abs, message: 'No backup needed (already original)' };
   }
 
-  const origBuf = fs.readFileSync(entry.backupPath);
-  fs.writeFileSync(abs, origBuf);
-  entry.activeRateKey = null;
-  entry.activeRate = 1.0;
+  const hadActive = Boolean(entry.activeRateKey || entry.overrideTargetPath);
+  const didRestore = restoreActiveOverride(entry);
   saveState(state);
 
   return {
-    restored: true,
+    restored: didRestore || hadActive,
     originalPath: abs,
     originalMd5: entry.originalMd5,
     activeRate: 1.0,
@@ -285,11 +411,10 @@ export function restoreAll() {
   const state = loadState();
   const restored = [];
   for (const [abs, entry] of Object.entries(state.beatmaps)) {
-    if (entry.activeRateKey && fs.existsSync(entry.backupPath) && fs.existsSync(abs)) {
-      fs.writeFileSync(abs, fs.readFileSync(entry.backupPath));
-      entry.activeRateKey = null;
-      entry.activeRate = 1.0;
-      restored.push(abs);
+    if (entry.activeRateKey || entry.overrideTargetPath) {
+      if (restoreActiveOverride(entry)) {
+        restored.push(abs);
+      }
     }
   }
   if (restored.length > 0) {
@@ -300,7 +425,7 @@ export function restoreAll() {
 
 /**
  * Delete a generated permanent rate version (.osu and its audio if no other version uses it).
- * If it is currently active in-place, restores the original .osu first.
+ * If it is currently active in-place or being used as an override target, restores first.
  */
 export function deleteRateVersion(osuPath, rateKey) {
   const abs = normalizePath(osuPath);
@@ -310,7 +435,13 @@ export function deleteRateVersion(osuPath, rateKey) {
     throw new Error(`Rate version not found: ${rateKey}`);
   }
 
-  if (entry.activeRateKey === rateKey) {
+  const targetVer = entry.versions[rateKey];
+  const isOverrideTarget =
+    entry.overrideTargetPath &&
+    targetVer.versionPath &&
+    entry.overrideTargetPath.toLowerCase() === targetVer.versionPath.toLowerCase();
+
+  if (entry.activeRateKey === rateKey || isOverrideTarget) {
     restoreBeatmap(abs);
   }
 
@@ -379,6 +510,8 @@ export function getBeatmapInfo(osuPath) {
   for (const v of versions) hashes.add(v.md5);
 
   const scoresDbPath = cfg.osuDir ? path.join(cfg.osuDir, 'scores.db') : '';
+  const collectionDbPath = cfg.osuDir ? path.join(cfg.osuDir, 'collection.db') : '';
+  const collections = getCollectionsForHash(collectionDbPath, originalMd5);
   let scoreMap = new Map();
   let scoresError = null;
   try {
@@ -411,6 +544,7 @@ export function getBeatmapInfo(osuPath) {
     activeRate: entry?.activeRate || 1.0,
     activeRateKey: entry?.activeRateKey || null,
     meta,
+    collections,
     versions,
     scores,
     scoresDbFound: Boolean(scoresDbPath && fs.existsSync(scoresDbPath)),
@@ -574,3 +708,206 @@ export function getActiveOverrides() {
       version: e.meta?.version || '',
     }));
 }
+
+function resolveTosuBaseDir(tosuDir) {
+  if (!tosuDir) return '';
+  return tosuDir.toLowerCase().endsWith('.exe') ? path.dirname(tosuDir) : tosuDir;
+}
+
+function checkTosuIngameOverlayEnv(baseDir) {
+  const envPath = path.join(baseDir, 'tosu.env');
+  if (!fs.existsSync(envPath)) return null;
+  try {
+    const content = fs.readFileSync(envPath, 'utf8');
+    const match = content.match(/^\s*ENABLE_INGAME_OVERLAY\s*=\s*(.+?)\s*$/im);
+    if (!match) return false;
+    return match[1].trim().toLowerCase() === 'true';
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Inspect whether fosu-hud is installed into tosu's static folder and whether ingame overlay is enabled.
+ */
+export function getTosuOverlayStatus(tosuDir) {
+  const baseDir = resolveTosuBaseDir(tosuDir);
+  if (!baseDir || !fs.existsSync(baseDir)) {
+    return { available: false, installed: false, targetDir: '', ingameOverlayEnabled: null };
+  }
+  const targetDir = path.join(baseDir, 'static', 'fosu-hud');
+  const installed = fs.existsSync(path.join(targetDir, 'index.html')) && fs.existsSync(path.join(targetDir, 'metadata.txt'));
+  return {
+    available: true,
+    installed,
+    targetDir,
+    ingameOverlayEnabled: checkTosuIngameOverlayEnv(baseDir),
+  };
+}
+
+/**
+ * Copy fosu's tosu-overlay/fosu-hud files into <tosuDir>/static/fosu-hud.
+ */
+export function installTosuOverlay(tosuDir, overlaySrcDir) {
+  const baseDir = resolveTosuBaseDir(tosuDir);
+  if (!baseDir || !fs.existsSync(baseDir)) {
+    throw new Error(`tosu directory not found: ${tosuDir || '(not set)'}`);
+  }
+  if (!fs.existsSync(overlaySrcDir)) {
+    throw new Error(`Overlay source not found: ${overlaySrcDir}`);
+  }
+
+  const targetDir = path.join(baseDir, 'static', 'fosu-hud');
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const entries = fs.readdirSync(overlaySrcDir, { withFileTypes: true });
+  const copied = [];
+  for (const ent of entries) {
+    if (!ent.isFile()) continue;
+    fs.copyFileSync(path.join(overlaySrcDir, ent.name), path.join(targetDir, ent.name));
+    copied.push(ent.name);
+  }
+
+  return {
+    installed: true,
+    targetDir,
+    files: copied,
+    ingameOverlayEnabled: checkTosuIngameOverlayEnv(baseDir),
+  };
+}
+
+function buildCollectionSyncPairs(state) {
+  const pairs = [];
+  for (const entry of Object.values(state.beatmaps || {})) {
+    if (!entry.originalMd5) continue;
+    const targets = Object.values(entry.versions || {})
+      .filter((v) => v.md5 && (!v.versionPath || fs.existsSync(v.versionPath)))
+      .map((v) => v.md5);
+    if (targets.length > 0) {
+      pairs.push({ sourceHashes: [entry.originalMd5], targetHashes: targets });
+    }
+  }
+  return pairs;
+}
+
+/**
+ * Inspect whether any generated permanent rate versions are missing from their original beatmap's collections.
+ */
+export function getCollectionSyncStatus(osuDirOverride) {
+  const osuDir = osuDirOverride || loadConfig().osuDir;
+  const collectionDbPath = osuDir ? path.join(osuDir, 'collection.db') : '';
+  if (!collectionDbPath || !fs.existsSync(collectionDbPath)) {
+    return { available: false, pendingCount: 0, pendingCollections: [], pending: [] };
+  }
+  try {
+    const pairs = buildCollectionSyncPairs(loadState());
+    const { available, pending, totalCollections } = inspectPendingCollectionSync(collectionDbPath, pairs);
+    return {
+      available,
+      totalCollections,
+      pendingCount: pending.length,
+      pendingCollections: [...new Set(pending.map((p) => p.collection))],
+      pending,
+    };
+  } catch (err) {
+    return { available: false, pendingCount: 0, pendingCollections: [], pending: [], error: err.message };
+  }
+}
+
+/**
+ * Sync generated rate-version MD5s into osu!'s collection.db so rate copies stay in the original beatmap's collections.
+ * Defers writing while osu!.exe is running because osu! overwrites collection.db on exit.
+ */
+export async function syncCollectionsForState(options = {}) {
+  const osuDir = options.osuDir || loadConfig().osuDir;
+  const collectionDbPath = osuDir ? path.join(osuDir, 'collection.db') : '';
+  if (!collectionDbPath || !fs.existsSync(collectionDbPath)) {
+    return { available: false, synced: false, pending: false, added: [], osuRunning: false };
+  }
+
+  const pairs = buildCollectionSyncPairs(loadState());
+  const check = inspectPendingCollectionSync(collectionDbPath, pairs);
+  if (!check.available) {
+    return { available: false, synced: false, pending: false, added: [], osuRunning: false };
+  }
+  if (check.pending.length === 0) {
+    return { available: true, synced: true, pending: false, added: [], osuRunning: false };
+  }
+
+  const running = options.skipOsuCheck ? false : await isOsuRunning();
+  if (running) {
+    return {
+      available: true,
+      synced: false,
+      pending: true,
+      pendingCount: check.pending.length,
+      pendingCollections: [...new Set(check.pending.map((p) => p.collection))],
+      added: [],
+      osuRunning: true,
+    };
+  }
+
+  const res = syncCollections(collectionDbPath, pairs, BACKUP_DIR);
+  return {
+    available: true,
+    synced: true,
+    pending: false,
+    added: res.added,
+    osuRunning: false,
+  };
+}
+
+let colWatcherTimer = null;
+let colWatcherBusy = false;
+let colWatcherSawOsu = false;
+
+/**
+ * Watch for osu!.exe to close when collection.db syncs are pending, then flush automatically.
+ */
+export function startCollectionSyncWatcher(onSynced) {
+  if (colWatcherTimer) return;
+  colWatcherSawOsu = true;
+  colWatcherTimer = setInterval(async () => {
+    if (colWatcherBusy) return;
+    colWatcherBusy = true;
+    try {
+      const status = getCollectionSyncStatus();
+      if (!status.available || status.pendingCount === 0) {
+        stopCollectionSyncWatcher();
+        return;
+      }
+      const running = await isOsuRunning();
+      if (running) {
+        colWatcherSawOsu = true;
+        return;
+      }
+      if (colWatcherSawOsu) {
+        // Give osu!.exe a brief window to finish writing collection.db on shutdown
+        await new Promise((r) => setTimeout(r, 2000));
+        if (await isOsuRunning()) return;
+      }
+      const res = await syncCollectionsForState();
+      if (res.synced) {
+        stopCollectionSyncWatcher();
+        if (res.added?.length > 0) {
+          console.log(`[fosu] 检测到 osu! 已退出，已自动同步 ${res.added.length} 条倍速谱面到 collection.db`);
+        }
+        if (typeof onSynced === 'function') onSynced(res);
+      }
+    } catch {
+      // retry on next tick
+    } finally {
+      colWatcherBusy = false;
+    }
+  }, 4000);
+}
+
+export function stopCollectionSyncWatcher() {
+  if (colWatcherTimer) {
+    clearInterval(colWatcherTimer);
+    colWatcherTimer = null;
+  }
+  colWatcherSawOsu = false;
+}
+
+

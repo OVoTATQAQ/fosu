@@ -118,12 +118,15 @@ export function sanitizeFilename(name) {
 export function transformOsu(originalContent, opts) {
   const rate = Number(opts.rate);
   const rateStr = formatRate(rate);
-  const scaleArOd = Boolean(opts.scaleArOd);
+  const keepPitch = Boolean(opts.keepPitch);
   const newAudioFilename = opts.newAudioFilename;
 
   const meta = parseOsuMetadata(originalContent);
-  const suffix = ` ${rateStr}x`;
-  const newVersion = `${meta.version}${suffix}`;
+  const scaleArOd = Boolean(opts.scaleArOd) && meta.mode !== 3;
+  const tags = [`${rateStr}x`];
+  if (keepPitch) tags.push('KP');
+  if (scaleArOd) tags.push('Scaled');
+  const newVersion = `${meta.version} ${tags.join(' ')}`;
 
   const lines = originalContent.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   let section = '';

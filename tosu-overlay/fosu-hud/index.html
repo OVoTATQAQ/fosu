@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>fosu HUD</title>
+  <style>
+    :root {
+      --bg: rgba(14, 16, 24, 0.88);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #eef1fa;
+      --muted: #98a1bc;
+      --accent: #ff66aa;
+      --ok: #3ddc97;
+      --warn: #f7b731;
+      --err: #ff5c5c;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      color: var(--text);
+      user-select: none;
+    }
+    .hud {
+      width: 432px;
+      margin: 4px;
+      padding: 11px 14px 10px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+      transition: opacity 0.25s ease, border-color 0.2s ease, transform 0.2s ease;
+    }
+    .hud.hidden {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    .hud.state-working { border-color: rgba(247, 183, 49, 0.75); }
+    .hud.state-ok { border-color: rgba(61, 220, 151, 0.7); }
+    .hud.state-err { border-color: rgba(255, 92, 92, 0.75); }
+    .hud.state-override { border-color: rgba(255, 102, 170, 0.65); }
+
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: var(--muted);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(255, 102, 170, 0.7);
+    }
+    .dot.offline {
+      background: #666e85;
+      box-shadow: none;
+    }
+    .badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .pill {
+      font-size: 11px;
+      line-height: 1;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--muted);
+      white-space: nowrap;
+      font-weight: 600;
+    }
+    .pill.accent {
+      background: rgba(255, 102, 170, 0.2);
+      color: #ff8dc0;
+      border: 1px solid rgba(255, 102, 170, 0.45);
+    }
+    .pill.ok {
+      background: rgba(61, 220, 151, 0.16);
+      color: var(--ok);
+    }
+
+    .mid {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 7px;
+    }
+    .rate {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.5px;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+      text-shadow: 0 0 14px rgba(255, 102, 170, 0.35);
+      flex-shrink: 0;
+    }
+    .rate.matched {
+      color: var(--ok);
+      text-shadow: 0 0 14px rgba(61, 220, 151, 0.3);
+    }
+    .map-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .map-title {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--text);
+    }
+    .map-sub {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+
+    .foot {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .foot-msg.ok { color: var(--ok); font-weight: 600; }
+    .foot-msg.working { color: var(--warn); font-weight: 600; }
+    .foot-msg.err { color: var(--err); font-weight: 600; }
+    .keys {
+      font-family: Consolas, monospace;
+      font-size: 10.5px;
+      color: #b4bdd6;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud" class="hud">
+    <div class="top">
+      <div class="brand">
+        <span id="dot" class="dot offline"></span>
+        <span>fosu</span>
+        <span id="pitchBadge" class="pill"></span>
+      </div>
+      <div class="badges">
+        <span id="bestBadge" class="pill ok" style="display:none;"></span>
+        <span id="activeBadge" class="pill"></span>
+      </div>
+    </div>
+
+    <div class="mid">
+      <div id="rateText" class="rate">1.20x</div>
+      <div class="map-info">
+        <div id="mapTitle" class="map-title"></div>
+        <div id="mapSub" class="map-sub"></div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span id="footMsg" class="foot-msg"></span>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const fosuPort = params.get('port') || '3721';
+    const tosuPort = params.get('tosuPort') || '24050';
+    const alwaysShow = params.get('alwaysShow') === '1';
+    const langParam = params.get('lang');
+    const lang = langParam === 'en' || langParam === 'zh'
+      ? langParam
+      : ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+
+    const TXT = {
+      zh: {
+        offline: '未连接 fosu（请先启动 start.bat）',
+        noMap: '等待在 osu! 中选择谱面...',
+        orig: '1.00x 原谱',
+        override: (r) => `当前覆写 ${r}x`,
+        pitchShift: '变调',
+        keepPitch: '保调',
+        best: (acc, miss) => `最佳 ${acc.toFixed(2)}%${miss === 0 ? ' FC' : ` (${miss}m)`}`,
+        versions: (n) => `${n} 个已存倍速`,
+        keys: 'Alt+Left/Right ±0.05 · F6 应用 · F7 还原',
+        keysOff: '全局热键未启用（可在 fosu 设置开启）',
+        lblApply: '应用',
+        lblRestore: '还原',
+        lblPitch: '音调',
+      },
+      en: {
+        offline: 'fosu offline (start fosu first)',
+        noMap: 'Select a beatmap in osu!...',
+        orig: '1.00x Original',
+        override: (r) => `Override ${r}x`,
+        pitchShift: 'Pitch',
+        keepPitch: 'Keep Pitch',
+        best: (acc, miss) => `Best ${acc.toFixed(2)}%${miss === 0 ? ' FC' : ` (${miss}m)`}`,
+        versions: (n) => `${n} saved rate(s)`,
+        keys: 'Alt+Left/Right ±0.05 · F6 Apply · F7 Restore',
+        keysOff: 'Global hotkeys disabled (enable in fosu Settings)',
+        lblApply: 'Apply',
+        lblRestore: 'Restore',
+        lblPitch: 'Pitch',
+      },
+    }[lang];
+
+    function formatHotkeyLegend(bindings) {
+      if (!bindings || typeof bindings !== 'object') return TXT.keys;
+      const parts = [];
+      if (bindings.stepDown05 || bindings.stepUp05) {
+        parts.push(`${bindings.stepDown05 || '-'}/${bindings.stepUp05 || '-'} ±0.05`);
+      }
+      if (bindings.apply) parts.push(`${bindings.apply} ${TXT.lblApply}`);
+      if (bindings.restore) parts.push(`${bindings.restore} ${TXT.lblRestore}`);
+      if (bindings.togglePitch) parts.push(`${bindings.togglePitch} ${TXT.lblPitch}`);
+      return parts.length > 0 ? parts.join(' · ') : TXT.keys;
+    }
+
+    const $ = (id) => document.getElementById(id);
+    const API_BASE = `http://127.0.0.1:${fosuPort}`;
+
+    let lastSnapshot = null;
+    let connected = false;
+    let isPlaying = false;
+
+    function updateVisibility() {
+      const hud = $('hud');
+      const recentAction = lastSnapshot && (Date.now() - (lastSnapshot.lastInteractionAt || 0) < 3500);
+      const shouldHide = !alwaysShow && isPlaying && !recentAction && !(lastSnapshot && lastSnapshot.busy);
+      hud.classList.toggle('hidden', shouldHide);
+    }
+
+    function render() {
+      const hud = $('hud');
+      const dot = $('dot');
+      dot.classList.toggle('offline', !connected);
+
+      if (!connected || !lastSnapshot) {
+        hud.className = 'hud';
+        $('rateText').textContent = '--';
+        $('rateText').className = 'rate';
+        $('pitchBadge').textContent = '';
+        $('activeBadge').textContent = 'OFFLINE';
+        $('activeBadge').className = 'pill';
+        $('bestBadge').style.display = 'none';
+        $('mapTitle').textContent = TXT.offline;
+        $('mapSub').textContent = API_BASE;
+        $('footMsg').textContent = TXT.keys;
+        $('footMsg').className = 'foot-msg keys';
+        updateVisibility();
+        return;
+      }
+
+      const s = lastSnapshot;
+      const bm = s.beatmap;
+      const targetStr = Number(s.targetRate || 1).toFixed(2);
+      const isMatched = bm && bm.activeRateKey &&
+        Number(bm.activeRate).toFixed(2) === targetStr &&
+        Boolean(bm.activeKeepPitch) === Boolean(s.keepPitch);
+
+      $('rateText').textContent = `${targetStr}x`;
+      $('rateText').className = isMatched ? 'rate matched' : 'rate';
+
+      $('pitchBadge').textContent = s.keepPitch ? TXT.keepPitch : TXT.pitchShift;
+
+      if (bm && bm.activeRateKey) {
+        $('activeBadge').textContent = TXT.override(Number(bm.activeRate).toFixed(2));
+        $('activeBadge').className = 'pill accent';
+      } else {
+        $('activeBadge').textContent = TXT.orig;
+        $('activeBadge').className = 'pill';
+      }
+
+      const best = bm && (bm.bestTargetScore || bm.bestActiveScore);
+      if (best) {
+        $('bestBadge').textContent = TXT.best(best.accuracy, best.countMiss);
+        $('bestBadge').style.display = 'inline-block';
+      } else {
+        $('bestBadge').style.display = 'none';
+      }
+
+      if (bm) {
+        $('mapTitle').textContent = bm.artist ? `${bm.artist} - ${bm.title}` : bm.title;
+        const parts = [];
+        if (bm.version) parts.push(`[${bm.version}]`);
+        if (bm.versionCount > 0) parts.push(TXT.versions(bm.versionCount));
+        $('mapSub').textContent = parts.join(' · ');
+      } else {
+        $('mapTitle').textContent = TXT.noMap;
+        $('mapSub').textContent = '';
+      }
+
+      const msgFresh = s.messageAt && (Date.now() - s.messageAt < 5000);
+      const msgText = lang === 'zh' ? s.messageZh : s.messageEn;
+      const foot = $('footMsg');
+      if (s.busy || (msgFresh && msgText)) {
+        foot.textContent = msgText || '';
+        foot.className = `foot-msg ${s.messageType || ''}`;
+      } else if (s.hotkeys && !s.hotkeys.active) {
+        foot.textContent = TXT.keysOff;
+        foot.className = 'foot-msg';
+      } else {
+        foot.textContent = formatHotkeyLegend(s.hotkeys && s.hotkeys.bindings);
+        foot.className = 'foot-msg keys';
+      }
+
+      let stateClass = '';
+      if (s.busy) stateClass = 'state-working';
+      else if (msgFresh && s.messageType === 'err') stateClass = 'state-err';
+      else if (msgFresh && s.messageType === 'ok') stateClass = 'state-ok';
+      else if (bm && bm.activeRateKey) stateClass = 'state-override';
+      hud.className = `hud ${stateClass}`;
+
+      updateVisibility();
+    }
+
+    // 1. Connect to fosu SSE stream for instant hotkey feedback
+    let es = null;
+    function connectSse() {
+      if (es) {
+        try { es.close(); } catch {}
+      }
+      es = new EventSource(`${API_BASE}/api/hud/stream`);
+      es.onopen = () => {
+        connected = true;
+        render();
+      };
+      es.onmessage = (ev) => {
+        try {
+          lastSnapshot = JSON.parse(ev.data);
+          connected = true;
+          render();
+        } catch {}
+      };
+      es.onerror = () => {
+        connected = false;
+        render();
+        try { es.close(); } catch {}
+        es = null;
+        setTimeout(connectSse, 2000);
+      };
+    }
+
+    // 2. Connect to tosu v2 WebSocket to auto-hide during active gameplay (state.number === 2)
+    function connectTosuWs() {
+      let ws;
+      try {
+        ws = new WebSocket(`ws://127.0.0.1:${tosuPort}/websocket/v2`);
+      } catch {
+        setTimeout(connectTosuWs, 4000);
+        return;
+      }
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          const nextPlaying = data?.state?.number === 2;
+          if (nextPlaying !== isPlaying) {
+            isPlaying = nextPlaying;
+            updateVisibility();
+          }
+        } catch {}
+      };
+      ws.onclose = () => {
+        isPlaying = false;
+        updateVisibility();
+        setTimeout(connectTosuWs, 4000);
+      };
+      ws.onerror = () => {
+        try { ws.close(); } catch {}
+      };
+    }
+
+    connectSse();
+    connectTosuWs();
+    // Refresh message fade & auto-hide timer every 1s
+    setInterval(render, 1000);
+  </script>
+</body>
+</html>
