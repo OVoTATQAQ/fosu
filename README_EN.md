@@ -90,7 +90,7 @@ npm run diagnose
 ```text
 fosu/
 ├── public/index.html             # Single-file Web UI
-├── tosu-overlay/fosu-hud/        # tosu in-game HUD counter (metadata.txt + index.html)
+├── tosu-overlay/fosu-hud/        # tosu in-game HUD counter (tosuapp/counters compliant: metadata.txt, settings.json, js/socket.js, etc.)
 ├── src/
 │   ├── server.js                 # Local HTTP / SSE server, Origin checks & exit finalization
 │   ├── hudController.js          # Shared HUD state, tosu WebSocket, Auto-Rate & hotkeys

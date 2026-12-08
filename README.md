@@ -90,7 +90,7 @@ npm run diagnose
 ```text
 fosu/
 ├── public/index.html             # 单文件 Web UI
-├── tosu-overlay/fosu-hud/        # tosu 游戏内叠加层（metadata.txt + index.html）
+├── tosu-overlay/fosu-hud/        # tosu 游戏内叠加层（符合 tosuapp/counters 规范：metadata.txt、settings.json、js/socket.js 等）
 ├── src/
 │   ├── server.js                 # 本地 HTTP / SSE 服务、Origin 校验与退出整理
 │   ├── hudController.js          # 共享 HUD 状态、tosu WebSocket、Auto-Rate 与热键调度

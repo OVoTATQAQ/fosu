@@ -39,6 +39,18 @@ const OVERLAY_DIR = path.resolve(__dirname, '..', 'tosu-overlay', 'fosu-hud');
 const HUD_READ_PATHS = new Set(['/api/hud', '/api/hud/stream']);
 const ALLOWED_TOSU_EXECUTABLES = new Set(['tosu.exe', 'gosumemory.exe']);
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
+const STATIC_MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
 
 function isLoopbackHost(hostname) {
   const h = String(hostname || '').toLowerCase();
@@ -167,10 +179,27 @@ export function createAppServer(options = {}) {
     }
 
     if (url.pathname === '/hud') {
-      const hudPath = path.join(OVERLAY_DIR, 'index.html');
-      if (fs.existsSync(hudPath)) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(fs.readFileSync(hudPath));
+      res.writeHead(302, { Location: `/hud/${url.search}` });
+      res.end();
+      return;
+    }
+
+    if (url.pathname.startsWith('/hud/')) {
+      let relPath = '';
+      try {
+        relPath = decodeURIComponent(url.pathname.slice('/hud/'.length));
+      } catch {
+        res.writeHead(400);
+        res.end('Bad request');
+        return;
+      }
+      const targetFile = path.resolve(OVERLAY_DIR, relPath || 'index.html');
+      const relative = path.relative(OVERLAY_DIR, targetFile);
+      if (!relative.startsWith('..') && !path.isAbsolute(relative) && fs.existsSync(targetFile) && fs.statSync(targetFile).isFile()) {
+        const ext = path.extname(targetFile).toLowerCase();
+        const mime = STATIC_MIME_TYPES[ext] || 'application/octet-stream';
+        res.writeHead(200, { 'Content-Type': mime });
+        res.end(fs.readFileSync(targetFile));
         return;
       }
     }

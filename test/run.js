@@ -312,23 +312,37 @@ try {
   assert.equal(inst.ingameOverlayEnabled, false);
   assert.ok(fs.existsSync(path.join(fakeTosu, 'static', 'fosu-hud', 'metadata.txt')));
   assert.ok(fs.existsSync(path.join(fakeTosu, 'static', 'fosu-hud', 'index.html')));
+  assert.ok(fs.existsSync(path.join(fakeTosu, 'static', 'fosu-hud', 'index.js')));
+  assert.ok(fs.existsSync(path.join(fakeTosu, 'static', 'fosu-hud', 'settings.json')));
+  assert.ok(fs.existsSync(path.join(fakeTosu, 'static', 'fosu-hud', 'js', 'socket.js')));
+  assert.ok(fs.existsSync(path.join(fakeTosu, 'static', 'fosu-hud', 'styles', 'main.css')));
   fs.writeFileSync(path.join(fakeTosu, 'tosu.env'), 'ENABLE_INGAME_OVERLAY=true\n', 'utf8');
   assert.equal(getTosuOverlayStatus(fakeTosu).ingameOverlayEnabled, true);
-  // Simulate outdated overlay copy and verify refreshInstalledTosuOverlay updates it
+  // Simulate outdated overlay files (including nested js/socket.js) and verify recursive refresh
   fs.writeFileSync(path.join(fakeTosu, 'static', 'fosu-hud', 'index.html'), '<!-- old -->', 'utf8');
+  fs.writeFileSync(path.join(fakeTosu, 'static', 'fosu-hud', 'js', 'socket.js'), '// old', 'utf8');
   const refreshed = refreshInstalledTosuOverlay(fakeTosu, overlaySrc);
   assert.equal(refreshed.updated, true);
   assert.ok(refreshed.files.includes('index.html'));
+  assert.ok(refreshed.files.includes('js/socket.js'));
   assert.equal(refreshInstalledTosuOverlay(fakeTosu, overlaySrc).updated, false);
 
-  // 7. Inline JS syntax validation for Web UI and tosu HUD overlay
-  for (const rel of ['public/index.html', 'tosu-overlay/fosu-hud/index.html']) {
-    const htmlPath = path.resolve(import.meta.dirname, '..', rel);
-    const html = fs.readFileSync(htmlPath, 'utf8');
-    const m = html.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(m, `Missing <script> in ${rel}`);
-    new vm.Script(m[1], { filename: rel });
+  // 7. JS syntax & settings.json validation for Web UI and tosu HUD overlay
+  const webUiHtmlPath = path.resolve(import.meta.dirname, '..', 'public/index.html');
+  const webUiHtml = fs.readFileSync(webUiHtmlPath, 'utf8');
+  const webUiScript = webUiHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(webUiScript, 'Missing <script> in public/index.html');
+  new vm.Script(webUiScript[1], { filename: 'public/index.html' });
+
+  for (const rel of ['tosu-overlay/fosu-hud/index.js', 'tosu-overlay/fosu-hud/js/socket.js']) {
+    const jsPath = path.resolve(import.meta.dirname, '..', rel);
+    execFileSync(process.execPath, ['--check', jsPath]);
   }
+  const hudSettings = JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, '..', 'tosu-overlay/fosu-hud/settings.json'), 'utf8')
+  );
+  assert.ok(Array.isArray(hudSettings) && hudSettings.length >= 3, 'settings.json must define overlay settings');
+  assert.ok(hudSettings.some((item) => item.uniqueID === 'fosuPort' && item.value === 3721));
 
   // 8. Hotkey parser, presets, and Windows global hotkeys helper registration
   assert.equal(parseHotkeyString('alt+left', true).label, 'Alt+Left');

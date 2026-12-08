@@ -1306,7 +1306,25 @@ export function getTosuOverlayStatus(tosuDir) {
 }
 
 /**
- * Copy fosu's tosu-overlay/fosu-hud files into <tosuDir>/static/fosu-hud.
+ * Recursively list all files inside an overlay directory as relative paths (POSIX-style).
+ */
+function listOverlayFiles(rootDir, prefix = '') {
+  const out = [];
+  const entries = fs.readdirSync(rootDir, { withFileTypes: true });
+  for (const ent of entries) {
+    const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+    const full = path.join(rootDir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...listOverlayFiles(full, rel));
+    } else if (ent.isFile()) {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
+/**
+ * Copy fosu's tosu-overlay/fosu-hud files (including nested assets) into <tosuDir>/static/fosu-hud.
  */
 export function installTosuOverlay(tosuDir, overlaySrcDir) {
   const baseDir = resolveTosuBaseDir(tosuDir);
@@ -1320,18 +1338,18 @@ export function installTosuOverlay(tosuDir, overlaySrcDir) {
   const targetDir = path.join(baseDir, 'static', 'fosu-hud');
   fs.mkdirSync(targetDir, { recursive: true });
 
-  const entries = fs.readdirSync(overlaySrcDir, { withFileTypes: true });
-  const copied = [];
-  for (const ent of entries) {
-    if (!ent.isFile()) continue;
-    fs.copyFileSync(path.join(overlaySrcDir, ent.name), path.join(targetDir, ent.name));
-    copied.push(ent.name);
+  const relFiles = listOverlayFiles(overlaySrcDir);
+  for (const rel of relFiles) {
+    const src = path.join(overlaySrcDir, rel);
+    const dst = path.join(targetDir, rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
   }
 
   return {
     installed: true,
     targetDir,
-    files: copied,
+    files: relFiles,
     ingameOverlayEnabled: checkTosuIngameOverlayEnv(baseDir),
   };
 }
@@ -1344,17 +1362,17 @@ export function refreshInstalledTosuOverlay(tosuDir, overlaySrcDir) {
   if (!status.installed || !fs.existsSync(overlaySrcDir)) {
     return { updated: false, files: [] };
   }
-  const entries = fs.readdirSync(overlaySrcDir, { withFileTypes: true });
+  const relFiles = listOverlayFiles(overlaySrcDir);
   const updatedFiles = [];
-  for (const ent of entries) {
-    if (!ent.isFile()) continue;
-    const src = path.join(overlaySrcDir, ent.name);
-    const dst = path.join(status.targetDir, ent.name);
+  for (const rel of relFiles) {
+    const src = path.join(overlaySrcDir, rel);
+    const dst = path.join(status.targetDir, rel);
     const srcBuf = fs.readFileSync(src);
     const same = fs.existsSync(dst) && Buffer.compare(srcBuf, fs.readFileSync(dst)) === 0;
     if (!same) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.writeFileSync(dst, srcBuf);
-      updatedFiles.push(ent.name);
+      updatedFiles.push(rel);
     }
   }
   return { updated: updatedFiles.length > 0, files: updatedFiles, targetDir: status.targetDir };

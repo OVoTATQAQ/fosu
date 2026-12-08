@@ -1,8 +1,8 @@
-Usecase: ingame,obs-overlays
+Usecase: ingame, obs-overlay
 Name: fosu-hud
-Version: 1.0.0
+Version: 1.2.0
 Author: OVoTATQAQ
 CompatibleWith: tosu
 Resolution: 440x140
 authorLinks: https://github.com/OVoTATQAQ/fosu
-Notes: In-game HUD for fosu rate changer with global hotkeys (requires fosu running on 127.0.0.1:3721)
+Notes: In-game HUD for [fosu](https://github.com/OVoTATQAQ/fosu) (local osu!stable rate changer with global hotkeys and Auto-Rate). Requires running fosu locally on port 3721.

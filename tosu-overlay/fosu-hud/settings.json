@@ -1,0 +1,26 @@
+[
+  {
+    "uniqueID": "fosuPort",
+    "type": "number",
+    "title": "fosu Port",
+    "description": "Local HTTP port used by the fosu companion app (default: 3721).",
+    "options": [],
+    "value": 3721
+  },
+  {
+    "uniqueID": "language",
+    "type": "text",
+    "title": "Language (auto / en / zh)",
+    "description": "Display language: auto (browser locale), en (English), or zh (Simplified Chinese).",
+    "options": [],
+    "value": "auto"
+  },
+  {
+    "uniqueID": "alwaysShow",
+    "type": "checkbox",
+    "title": "Always Show During Gameplay",
+    "description": "Keep the HUD visible while playing instead of auto-fading out.",
+    "options": [],
+    "value": false
+  }
+]
