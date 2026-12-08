@@ -500,6 +500,30 @@ try {
   });
   assert.equal(openFileRes.status, 400, '/api/open-folder must reject file paths');
 
+  // /hud redirects to /hud/ and serves nested overlay assets while blocking path traversal
+  const hudRedirect = await fetch(`${appBase}/hud?lang=zh`, { redirect: 'manual' });
+  assert.equal(hudRedirect.status, 302);
+  assert.equal(hudRedirect.headers.get('location'), '/hud/?lang=zh');
+
+  const hudHtmlRes = await fetch(`${appBase}/hud/`);
+  assert.equal(hudHtmlRes.status, 200);
+  assert.ok((hudHtmlRes.headers.get('content-type') || '').includes('text/html'));
+
+  const hudJsRes = await fetch(`${appBase}/hud/index.js`);
+  assert.equal(hudJsRes.status, 200);
+  assert.ok((hudJsRes.headers.get('content-type') || '').includes('text/javascript'));
+
+  const hudSocketRes = await fetch(`${appBase}/hud/js/socket.js`);
+  assert.equal(hudSocketRes.status, 200);
+  assert.ok((hudSocketRes.headers.get('content-type') || '').includes('text/javascript'));
+
+  const hudCssRes = await fetch(`${appBase}/hud/styles/main.css`);
+  assert.equal(hudCssRes.status, 200);
+  assert.ok((hudCssRes.headers.get('content-type') || '').includes('text/css'));
+
+  const hudTraversal = await fetch(`${appBase}/hud/..%2F..%2Fpackage.json`);
+  assert.equal(hudTraversal.status, 404, 'Path traversal under /hud/ must be blocked');
+
   // /api/apply at 1.00x restores cleanly and sets restore HUD message (not "applied 1.00x")
   const apply1xRes = await fetch(`${appBase}/api/apply`, {
     method: 'POST',
