@@ -4,5 +4,5 @@ Version: 1.2.0
 Author: OVoTATQAQ
 CompatibleWith: tosu
 Resolution: 440x140
-authorLinks: https://github.com/OVoTATQAQ/fosu
+authorLinks: https://github.com/OVoTATQAQ
 Notes: In-game HUD for [fosu](https://github.com/OVoTATQAQ/fosu) (local osu!stable rate changer with global hotkeys and Auto-Rate). Requires running fosu locally on port 3721.

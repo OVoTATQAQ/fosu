@@ -7,13 +7,13 @@ In-game HUD overlay for [**fosu**](https://github.com/OVoTATQAQ/fosu) — a loca
 - Live target rate display, pitch mode badge (`Pitch` / `Keep Pitch`), Auto-Rate badge (`AUTO`), and current in-place override indicator
 - Best local score (Acc & miss count / FC) for the target or active rate from `scores.db`
 - Active global hotkey legend synced directly from fosu
-- Auto-fades out during gameplay (using filtered `tosu` WebSocket `state.number`) and reappears in Song Select or briefly on hotkey interaction
+- Auto-fades out during gameplay (using filtered `tosu` WebSocket `state`) and reappears in Song Select or briefly on hotkey interaction
 - Configurable via tosu overlay settings (`fosuPort`, `language`, `alwaysShow`)
 
 ## Requirements
 
 - [tosu](https://github.com/tosuapp/tosu) (with `ENABLE_INGAME_OVERLAY=true` for in-game overlay)
-- [fosu](https://github.com/OVoTATQAQ/fosu) running locally (default `http://127.0.0.1:3721`)
+- [fosu](https://github.com/OVoTATQAQ/fosu) running locally (default `http://127.0.0.1:3721`; streams rate, hotkey, and local score state to this overlay via Server-Sent Events)
 
 ## Settings
 

@@ -105,6 +105,8 @@ let connected = false;
 let tosuPlaying = null;
 let eventSource = null;
 let sseReconnectTimer = null;
+let visibilityTimer = null;
+let messageTimer = null;
 
 function isPlayingNow() {
   if (typeof tosuPlaying === 'boolean') return tosuPlaying;
@@ -112,17 +114,31 @@ function isPlayingNow() {
 }
 
 function updateVisibility() {
-  const recentAction =
-    lastSnapshot && Date.now() - (lastSnapshot.lastInteractionAt || 0) < 3500;
-  const shouldHide =
-    !config.alwaysShow &&
-    isPlayingNow() &&
-    !recentAction &&
-    !(lastSnapshot && lastSnapshot.busy);
+  if (visibilityTimer) {
+    clearTimeout(visibilityTimer);
+    visibilityTimer = null;
+  }
+  const interactionRemaining =
+    lastSnapshot && lastSnapshot.lastInteractionAt
+      ? 3500 - (Date.now() - lastSnapshot.lastInteractionAt)
+      : 0;
+  const recentAction = interactionRemaining > 0;
+  const playing = isPlayingNow();
+  const busy = Boolean(lastSnapshot && lastSnapshot.busy);
+  const shouldHide = !config.alwaysShow && playing && !recentAction && !busy;
   elHud.classList.toggle('hidden', shouldHide);
+
+  if (recentAction && !config.alwaysShow && playing && !busy) {
+    visibilityTimer = setTimeout(updateVisibility, interactionRemaining + 20);
+  }
 }
 
 function render() {
+  if (messageTimer) {
+    clearTimeout(messageTimer);
+    messageTimer = null;
+  }
+
   const txt = getText();
   elDot.classList.toggle('offline', !connected);
 
@@ -190,7 +206,8 @@ function render() {
     elMapSub.textContent = '';
   }
 
-  const msgFresh = snap.messageAt && Date.now() - snap.messageAt < 5000;
+  const msgRemaining = snap.messageAt ? 5000 - (Date.now() - snap.messageAt) : 0;
+  const msgFresh = msgRemaining > 0;
   const msgText = config.language === 'zh' ? snap.messageZh : snap.messageEn;
   if (snap.busy || (msgFresh && msgText)) {
     elFootMsg.textContent = msgText || '';
@@ -209,6 +226,10 @@ function render() {
   else if (msgFresh && snap.messageType === 'ok') stateClass = 'state-ok';
   else if (bm && bm.activeRateKey) stateClass = 'state-override';
   elHud.className = `hud ${stateClass}`;
+
+  if (msgFresh && !snap.busy) {
+    messageTimer = setTimeout(render, msgRemaining + 20);
+  }
 
   updateVisibility();
 }
@@ -261,7 +282,7 @@ function connectFosuStream() {
   };
 }
 
-// Subscribe only to state.number from tosu v2 WebSocket to auto-hide during gameplay
+// Subscribe only to game state from tosu v2 WebSocket to auto-hide during gameplay
 const socket = new WebSocketManager(tosuHost);
 socket.api_v2(
   (data) => {
@@ -273,12 +294,7 @@ socket.api_v2(
       updateVisibility();
     }
   },
-  [
-    {
-      field: 'state',
-      keys: ['number'],
-    },
-  ]
+  ['state']
 );
 
 // Load dashboard settings when running inside tosu
@@ -312,4 +328,3 @@ if (hasTosuCounterPath) {
 
 connectFosuStream();
 render();
-setInterval(render, 1000);

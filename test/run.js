@@ -343,6 +343,21 @@ try {
   );
   assert.ok(Array.isArray(hudSettings) && hudSettings.length >= 3, 'settings.json must define overlay settings');
   assert.ok(hudSettings.some((item) => item.uniqueID === 'fosuPort' && item.value === 3721));
+  const langSetting = hudSettings.find((item) => item.uniqueID === 'language');
+  assert.ok(langSetting && langSetting.type === 'options' && Array.isArray(langSetting.options));
+  assert.deepEqual(langSetting.options, ['auto', 'en', 'zh']);
+
+  const hudMetadata = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'tosu-overlay/fosu-hud/metadata.txt'),
+    'utf8'
+  );
+  assert.match(hudMetadata, /^authorLinks:\s+https:\/\/github\.com\/OVoTATQAQ\s*$/m);
+
+  const hudIndexJs = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'tosu-overlay/fosu-hud/index.js'),
+    'utf8'
+  );
+  assert.equal(/\bsetInterval\s*\(/.test(hudIndexJs), false, 'HUD should use event-driven timeouts, not setInterval');
 
   // 8. Hotkey parser, presets, and Windows global hotkeys helper registration
   assert.equal(parseHotkeyString('alt+left', true).label, 'Alt+Left');

@@ -9,10 +9,14 @@
   },
   {
     "uniqueID": "language",
-    "type": "text",
-    "title": "Language (auto / en / zh)",
+    "type": "options",
+    "title": "Language",
     "description": "Display language: auto (browser locale), en (English), or zh (Simplified Chinese).",
-    "options": [],
+    "options": [
+      "auto",
+      "en",
+      "zh"
+    ],
     "value": "auto"
   },
   {
