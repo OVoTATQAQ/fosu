@@ -15,6 +15,7 @@ import {
   installTosuOverlay,
   loadState,
   markActiveVersionPlayed,
+  normalizeDebounceMs,
   refreshInstalledTosuOverlay,
   restoreBeatmap,
   saveState,
@@ -26,9 +27,11 @@ import {
   serializeCollectionDb,
   syncCollections,
 } from '../src/collectionDb.js';
+import { readScoresForHashes } from '../src/scoresDb.js';
 import { createHudController } from '../src/hudController.js';
 import { startGlobalHotkeys, stopGlobalHotkeys } from '../src/hotkeys.js';
 import { compileHotkeyBindings, HOTKEY_PRESETS, parseHotkeyString } from '../src/hotkeyDefs.js';
+import { evaluateCors } from '../src/server.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fosu-test-'));
 process.env.FOSU_LOG_DIR = path.join(tmpDir, 'logs');
@@ -421,6 +424,125 @@ try {
   assert.equal(sync3.added.length, 2);
   assert.deepEqual(getCollectionsForHash(fakeColDbPath, origMd5), ['【入门包】120 Jack Practice']);
   assert.deepEqual(getCollectionsForHash(fakeColDbPath, rateMd5B), ['【入门包】120 Jack Practice']);
+
+  // 10. scores.db unsigned 16-bit counts/combo (> 32767) & stat-based cache invalidation
+  const encodeOsuStr = (s) => {
+    if (!s) return Buffer.from([0x00]);
+    const utf8 = Buffer.from(s, 'utf8');
+    const lenBytes = [];
+    let v = utf8.length >>> 0;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      lenBytes.push(b);
+    } while (v !== 0);
+    return Buffer.concat([Buffer.from([0x0b]), Buffer.from(lenBytes), utf8]);
+  };
+  const buildScoresDb = (entries) => {
+    const chunks = [];
+    const pushI32 = (n) => { const b = Buffer.alloc(4); b.writeInt32LE(n, 0); chunks.push(b); };
+    const pushU16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16LE(n, 0); chunks.push(b); };
+    const pushI64 = (n) => { const b = Buffer.alloc(8); b.writeBigInt64LE(n, 0); chunks.push(b); };
+    pushI32(20261118);
+    pushI32(entries.length);
+    for (const e of entries) {
+      chunks.push(encodeOsuStr(e.md5));
+      pushI32(e.scores.length);
+      for (const s of e.scores) {
+        chunks.push(Buffer.from([s.mode]));
+        pushI32(20261118);
+        chunks.push(encodeOsuStr(e.md5));
+        chunks.push(encodeOsuStr(s.player));
+        chunks.push(encodeOsuStr('deadbeef'));
+        pushU16(s.c300);
+        pushU16(s.c100);
+        pushU16(s.c50);
+        pushU16(s.geki);
+        pushU16(s.katu);
+        pushU16(s.miss);
+        pushI32(s.score);
+        pushU16(s.maxCombo);
+        chunks.push(Buffer.from([s.perfect ? 1 : 0]));
+        pushI32(s.mods || 0);
+        chunks.push(encodeOsuStr('')); // hp graph
+        pushI64(639000000000000000n);
+        pushI32(-1);
+        pushI64(0n);
+      }
+    }
+    return Buffer.concat(chunks);
+  };
+  const fakeScoresDbPath = path.join(tmpDir, 'scores.db');
+  fs.writeFileSync(
+    fakeScoresDbPath,
+    buildScoresDb([
+      {
+        md5: origMd5,
+        scores: [
+          { mode: 3, player: 'Marathon', c300: 5000, c100: 0, c50: 0, geki: 40000, katu: 0, miss: 0, score: 999000, maxCombo: 45000, perfect: true },
+        ],
+      },
+    ])
+  );
+  const scores1 = readScoresForHashes(fakeScoresDbPath, new Set([origMd5])).get(origMd5);
+  assert.equal(scores1.length, 1);
+  assert.equal(scores1[0].countGeki, 40000, 'countGeki > 32767 must parse as unsigned uint16');
+  assert.equal(scores1[0].maxCombo, 45000, 'maxCombo > 32767 must parse as unsigned uint16');
+  assert.equal(scores1[0].accuracy, 100);
+  // Cached hit returns same data
+  const scores1Cached = readScoresForHashes(fakeScoresDbPath, new Set([origMd5])).get(origMd5);
+  assert.equal(scores1Cached[0].maxCombo, 45000);
+  // Updating scores.db invalidates cache automatically
+  fs.writeFileSync(
+    fakeScoresDbPath,
+    buildScoresDb([
+      {
+        md5: origMd5,
+        scores: [
+          { mode: 3, player: 'Marathon', c300: 5000, c100: 0, c50: 0, geki: 40000, katu: 0, miss: 0, score: 999000, maxCombo: 45000, perfect: true },
+          { mode: 3, player: 'Marathon', c300: 1000, c100: 0, c50: 0, geki: 1000, katu: 0, miss: 1, score: 850000, maxCombo: 1999, perfect: false },
+        ],
+      },
+    ])
+  );
+  const scores2 = readScoresForHashes(fakeScoresDbPath, new Set([origMd5])).get(origMd5);
+  assert.equal(scores2.length, 2, 'scores.db cache must invalidate when file changes');
+
+  // 11. normalizeDebounceMs preserves explicit 0
+  assert.equal(normalizeDebounceMs(0), 0);
+  assert.equal(normalizeDebounceMs('0'), 0);
+  assert.equal(normalizeDebounceMs(''), 400);
+  assert.equal(normalizeDebounceMs(undefined), 400);
+  assert.equal(normalizeDebounceMs(-10), 0);
+  assert.equal(normalizeDebounceMs(250), 250);
+
+  // 12. Windows case-insensitive state lookup prevents duplicate beatmap entries
+  if (process.platform === 'win32' && /^[A-Za-z]:/.test(osuPath)) {
+    const flippedDrive = (osuPath[0] === osuPath[0].toUpperCase() ? osuPath[0].toLowerCase() : osuPath[0].toUpperCase()) + osuPath.slice(1);
+    const rCase = await applyRate(osuPath, 1.15, { keepPitch: false, scaleArOd: false, inPlace: true, syncCollections: false });
+    const countBefore = Object.keys(loadState().beatmaps).length;
+    const infoFlipped = getBeatmapInfo(flippedDrive);
+    assert.equal(infoFlipped.activeRate, 1.15, 'Case-flipped path must resolve existing active beatmap entry');
+    const restoredFlipped = restoreBeatmap(flippedDrive);
+    assert.equal(restoredFlipped.restored, true, 'Case-flipped restore must restore original');
+    assert.equal(Object.keys(loadState().beatmaps).length, countBefore, 'Must not split state.beatmaps by drive case');
+    deleteRateVersion(flippedDrive, rCase.version.rateKey);
+  }
+
+  // 13. CORS / Origin policy evaluation
+  assert.equal(evaluateCors({ method: 'POST', headers: {} }, '/api/config', 3721, 'http://127.0.0.1:24050').allowed, true);
+  assert.equal(evaluateCors({ method: 'POST', headers: { origin: 'http://127.0.0.1:3721' } }, '/api/config', 3721, 'http://127.0.0.1:24050').allowed, true);
+  assert.equal(evaluateCors({ method: 'POST', headers: { origin: 'http://localhost:3721' } }, '/api/config', 3721, 'http://127.0.0.1:24050').allowed, true);
+  assert.equal(evaluateCors({ method: 'POST', headers: { origin: 'https://evil.example' } }, '/api/config', 3721, 'http://127.0.0.1:24050').allowed, false);
+  assert.equal(evaluateCors({ method: 'POST', headers: { origin: 'http://127.0.0.1:24050' } }, '/api/config', 3721, 'http://127.0.0.1:24050').allowed, false);
+  assert.equal(evaluateCors({ method: 'POST', headers: { origin: 'http://127.0.0.1:24050' } }, '/api/launch-tosu', 3721, 'http://127.0.0.1:24050').allowed, false);
+  const hudCors = evaluateCors({ method: 'GET', headers: { origin: 'http://127.0.0.1:24050' } }, '/api/hud/stream', 3721, 'http://127.0.0.1:24050');
+  assert.equal(hudCors.allowed, true);
+  assert.equal(hudCors.headers['Access-Control-Allow-Origin'], 'http://127.0.0.1:24050');
+  assert.equal(evaluateCors({ method: 'GET', headers: { origin: 'https://evil.example' } }, '/api/hud/stream', 3721, 'http://127.0.0.1:24050').allowed, false);
+  assert.equal(evaluateCors({ method: 'GET', headers: { origin: 'null' } }, '/api/hud/stream', 3721, 'http://127.0.0.1:24050').allowed, true);
+  assert.equal(evaluateCors({ method: 'POST', headers: { origin: 'null' } }, '/api/config', 3721, 'http://127.0.0.1:24050').allowed, false);
 
   console.log('ALL TESTS PASSED');
 } finally {

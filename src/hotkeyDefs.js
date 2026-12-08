@@ -142,7 +142,7 @@ export function parseHotkeyString(raw, allowRepeat = false) {
   }
 
   if (seenMods.has('CTRL')) modLabels.push('Ctrl');
-  if (seenMods.has('Alt') || seenMods.has('ALT')) modLabels.push('Alt');
+  if (seenMods.has('ALT')) modLabels.push('Alt');
   if (seenMods.has('SHIFT')) modLabels.push('Shift');
   if (seenMods.has('WIN')) modLabels.push('Win');
 

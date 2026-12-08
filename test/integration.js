@@ -18,6 +18,7 @@ import { createHudController } from '../src/hudController.js';
 import { serializeCollectionDb } from '../src/collectionDb.js';
 import { getRecentLogs, logError, logInfo, logWarn } from '../src/logger.js';
 import { runDiagnostics } from '../src/diagnostics.js';
+import { createAppServer } from '../src/server.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fosu-int-'));
 const logDir = path.join(tmpDir, 'logs');
@@ -109,6 +110,8 @@ let mockTosuServer = null;
 const wsSockets = new Set();
 let hud = null;
 let wsHud = null;
+let appServer = null;
+let appHud = null;
 
 try {
   // 1. Structured JSONL logger verification (incl. Error & circular safety)
@@ -450,6 +453,64 @@ try {
   assert.ok(codes.has('orphaned_staged_file'), 'Should detect orphaned staged file');
   assert.ok(codes.has('collection_sync_pending'), 'Should detect pending collection.db sync');
 
+  // =========================================================================
+  // Part E: HTTP server security (Origin/CORS), 1.00x apply restore & guards
+  // =========================================================================
+  const created = createAppServer({
+    port: 0,
+    hudOptions: { enableTosuWs: false, autoRate: false, syncCollections: false },
+  });
+  appServer = created.server;
+  appHud = created.hud;
+  await new Promise((resolve) => appServer.listen(0, '127.0.0.1', resolve));
+  const { port: appPort } = appServer.address();
+  const appBase = `http://127.0.0.1:${appPort}`;
+
+  // Cross-origin mutating requests must be rejected with 403
+  const evilPost = await fetch(`${appBase}/api/config`, {
+    method: 'POST',
+    headers: { Origin: 'https://evil.example', 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ tosuDir: 'C:\\Windows\\System32\\cmd.exe' }),
+  });
+  assert.equal(evilPost.status, 403, 'Cross-origin POST /api/config must be blocked');
+
+  const tosuPost = await fetch(`${appBase}/api/launch-tosu`, {
+    method: 'POST',
+    headers: { Origin: 'http://127.0.0.1:24050' },
+  });
+  assert.equal(tosuPost.status, 403, 'tosu origin must not access POST /api/launch-tosu');
+
+  // Read-only /api/hud allows tosu loopback origin and rejects external origins
+  const tosuHudGet = await fetch(`${appBase}/api/hud`, {
+    headers: { Origin: 'http://127.0.0.1:24050' },
+  });
+  assert.equal(tosuHudGet.status, 200);
+  assert.equal(tosuHudGet.headers.get('access-control-allow-origin'), 'http://127.0.0.1:24050');
+
+  const evilHudGet = await fetch(`${appBase}/api/hud`, {
+    headers: { Origin: 'https://evil.example' },
+  });
+  assert.equal(evilHudGet.status, 403, 'External origin must be blocked even on /api/hud');
+
+  // /api/open-folder rejects non-directory paths
+  const openFileRes = await fetch(`${appBase}/api/open-folder`, {
+    method: 'POST',
+    headers: { Origin: appBase, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder: mapAPath }),
+  });
+  assert.equal(openFileRes.status, 400, '/api/open-folder must reject file paths');
+
+  // /api/apply at 1.00x restores cleanly and sets restore HUD message (not "applied 1.00x")
+  const apply1xRes = await fetch(`${appBase}/api/apply`, {
+    method: 'POST',
+    headers: { Origin: appBase, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: mapAPath, rate: 1.0, syncCollections: false }),
+  });
+  assert.equal(apply1xRes.status, 200);
+  const apply1xData = await apply1xRes.json();
+  assert.equal(apply1xData.result.activeRate, 1.0);
+  assert.equal(appHud.getSnapshot().messageEn, 'Restored 1.00x original');
+
   // Restore Map A via restoreBeatmap so cleanup is tidy
   restoreBeatmap(mapAPath);
   assert.equal(md5(fs.readFileSync(mapAPath)), origMd5A);
@@ -461,6 +522,10 @@ try {
 
   console.log('ALL INTEGRATION TESTS PASSED');
 } finally {
+  if (appHud) appHud.shutdown();
+  if (appServer) {
+    await new Promise((resolve) => appServer.close(resolve));
+  }
   if (wsHud) wsHud.shutdown();
   if (hud) hud.shutdown();
   for (const sock of wsSockets) {

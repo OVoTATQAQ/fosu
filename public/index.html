@@ -271,7 +271,7 @@
     <section class="content" id="content">
       <div class="card empty" id="placeholder">
         从左侧选择一张谱面，或粘贴 `.osu` 文件路径开始变速。<br /><br />
-        每次变速会<strong>同时</strong>：原地替换原谱（osu! 内无需按 F5 即可直接游玩）+ 在同目录生成永久 <code>[难度 1.20x].osu</code>（MD5 完全一致，下次启动可直接选且本地成绩自动保留）。
+        每次变速会原地替换原谱（osu! 内无需按 F5 即可直接游玩），并在游玩结束后立即按原时间戳还原；永久 <code>[难度 1.20x].osu</code> 副本先暂存，退出 osu! 后自动整理写入 <code>Songs/</code> 并同步收藏夹（MD5 完全一致，本地成绩自动保留）。
       </div>
 
       <div id="mapWorkspace" style="display:none; flex-direction:column; gap:16px;">
@@ -416,7 +416,7 @@
         directPathPlaceholder: '或直接粘贴 .osu 完整路径',
         open: '打开',
         notLoaded: '未加载',
-        placeholderHtml: '从左侧选择一张谱面，或粘贴 <code>.osu</code> 文件路径开始变速。<br /><br />每次变速会<strong>同时</strong>：原地替换原谱（osu! 内无需按 F5 即可直接游玩）+ 在同目录生成永久 <code>[难度 1.20x].osu</code>（MD5 完全一致，下次启动可直接选且本地成绩自动保留）。',
+        placeholderHtml: '从左侧选择一张谱面，或粘贴 <code>.osu</code> 文件路径开始变速。<br /><br />每次变速会原地替换原谱（osu! 内无需按 F5 即可直接游玩），游玩结束后立即按原时间戳还原；永久 <code>[难度 1.20x].osu</code> 副本先暂存，退出 osu! 后自动整理写入 <code>Songs/</code> 并同步收藏夹（MD5 完全一致，本地成绩自动保留）。',
         openFolder: '打开目录',
         adjustRate: '调整倍速',
         shortcutHtml: '快捷键：<span class="kbd">-</span>/<span class="kbd">=</span> ±0.05x，<span class="kbd">[</span>/<span class="kbd">]</span> ±0.01x，<span class="kbd">Enter</span> 应用，<span class="kbd">R</span> 还原原谱',
@@ -480,6 +480,7 @@
         cacheHit: '（复用缓存音频）',
         cacheMiss: '（已生成新音频）',
         applied: (r, hint, fn) => `已应用 ${r}x ${hint}，并保存永久版本 ${fn}`,
+        alreadyOrig: '当前已是 1.00x 原谱',
         appliedColPending: (r, hint, cols) =>
           `已应用 ${r}x ${hint}（原谱属于收藏夹「${cols}」，当前局游玩后可能暂时移出收藏夹，退出 osu! 后会自动同步回该收藏夹）`,
         appliedColSynced: (r, hint, cols) =>
@@ -546,7 +547,7 @@
         directPathPlaceholder: 'Or paste full .osu file path',
         open: 'Open',
         notLoaded: 'Not loaded',
-        placeholderHtml: 'Select a beatmap from the left, or paste a <code>.osu</code> path to start.<br /><br />Each rate change writes <strong>identical bytes (same MD5)</strong> to both the original <code>.osu</code> (play immediately without F5) and a permanent <code>[Diff 1.20x].osu</code> copy in the same folder so local scores carry over.',
+        placeholderHtml: 'Select a beatmap from the left, or paste a <code>.osu</code> path to start.<br /><br />Each rate change writes <strong>identical bytes (same MD5)</strong> in-place (play immediately without F5), restores the original with its timestamp right after play, and stages a permanent <code>[Diff 1.20x].osu</code> copy to be organized into <code>Songs/</code> and synced to <code>collection.db</code> once osu! exits so local scores carry over.',
         openFolder: 'Open folder',
         adjustRate: 'Adjust Rate',
         shortcutHtml: 'Shortcuts: <span class="kbd">-</span>/<span class="kbd">=</span> ±0.05x, <span class="kbd">[</span>/<span class="kbd">]</span> ±0.01x, <span class="kbd">Enter</span> Apply, <span class="kbd">R</span> Restore',
@@ -610,6 +611,7 @@
         cacheHit: '(cached audio)',
         cacheMiss: '(new audio)',
         applied: (r, hint, fn) => `Applied ${r}x ${hint}, saved ${fn}`,
+        alreadyOrig: 'Already 1.00x original',
         appliedColPending: (r, hint, cols) =>
           `Applied ${r}x ${hint} (in collection "${cols}"; may leave collection during this osu! session after play, will auto-sync to collection.db once osu! closes)`,
         appliedColSynced: (r, hint, cols) =>
@@ -1153,14 +1155,21 @@
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
         if (data.staged) updateStagedBadge(data.staged);
-        const cacheHint = data.result.audioCached ? t('cacheHit') : t('cacheMiss');
-        const cs = data.result.collectionSync;
-        if (cs?.pending && cs.collections?.length) {
-          setStatus(t('appliedColPending', rate.toFixed(2), cacheHint, cs.collections.join(', ')), 'ok');
-        } else if (cs?.synced && cs.addedCount > 0 && cs.collections?.length) {
-          setStatus(t('appliedColSynced', rate.toFixed(2), cacheHint, cs.collections.join(', ')), 'ok');
+        if (!data.result?.version) {
+          setStatus(
+            data.result?.restored ? t('restoredOne', data.result.keptVersions || 0) : t('alreadyOrig'),
+            'ok'
+          );
         } else {
-          setStatus(t('applied', rate.toFixed(2), cacheHint, data.result.version.versionFilename), 'ok');
+          const cacheHint = data.result.audioCached ? t('cacheHit') : t('cacheMiss');
+          const cs = data.result.collectionSync;
+          if (cs?.pending && cs.collections?.length) {
+            setStatus(t('appliedColPending', rate.toFixed(2), cacheHint, cs.collections.join(', ')), 'ok');
+          } else if (cs?.synced && cs.addedCount > 0 && cs.collections?.length) {
+            setStatus(t('appliedColSynced', rate.toFixed(2), cacheHint, cs.collections.join(', ')), 'ok');
+          } else {
+            setStatus(t('applied', rate.toFixed(2), cacheHint, data.result.version.versionFilename), 'ok');
+          }
         }
         loadSongs(false);
       } catch (err) {
@@ -1188,6 +1197,7 @@
         });
         renderBeatmap(data.beatmap);
         updateOverrideBadge(data.activeOverrides);
+        if (data.staged) updateStagedBadge(data.staged);
         if (data.result.audioLocked) {
           setStatus(t('deletedLocked', rateKey), 'ok');
         } else {
@@ -1338,6 +1348,9 @@
     $('btnCloseSettings').onclick = () => $('settingsDialog').close();
     $('btnSaveSettings').onclick = async () => {
       try {
+        const rawDebounce = $('cfgAutoRateDebounceMs').value.trim();
+        const parsedDebounce = rawDebounce === '' ? 400 : Number(rawDebounce);
+        const autoRateDebounceMs = Number.isFinite(parsedDebounce) ? Math.max(0, Math.round(parsedDebounce)) : 400;
         const data = await api('/api/config', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1349,7 +1362,7 @@
             globalHotkeys: $('cfgGlobalHotkeys').checked,
             hotkeyBindings: { ...draftBindings },
             restoreAfterPlay: $('cfgRestoreAfterPlay').checked,
-            autoRateDebounceMs: Math.max(0, Number($('cfgAutoRateDebounceMs').value) || 400),
+            autoRateDebounceMs,
             restoreOnExit: $('cfgRestoreOnExit').checked,
           }),
         });

@@ -7,6 +7,7 @@ import {
   getPendingStagedSummary,
   loadConfig,
   markActiveVersionPlayed,
+  normalizeDebounceMs,
   restoreBeatmap,
   saveConfig,
   startOsuExitWatcher,
@@ -100,8 +101,8 @@ export function createHudController(opts = {}) {
     autoRate: opts.autoRate !== undefined ? Boolean(opts.autoRate) : Boolean(initialCfg.autoRate),
     autoRateDebounceMs:
       opts.autoRateDebounceMs !== undefined
-        ? Math.max(0, Number(opts.autoRateDebounceMs) || 0)
-        : Math.max(0, Number(initialCfg.autoRateDebounceMs) || 400),
+        ? normalizeDebounceMs(opts.autoRateDebounceMs, 400)
+        : normalizeDebounceMs(initialCfg.autoRateDebounceMs, 400),
     restoreAfterPlay:
       opts.restoreAfterPlay !== undefined
         ? Boolean(opts.restoreAfterPlay)
@@ -788,13 +789,12 @@ export function createHudController(opts = {}) {
     ensureSyncLoop(true);
   }
 
-  function attachSse(req, res) {
+  function attachSse(req, res, extraHeaders = {}) {
     res.writeHead(200, {
+      ...extraHeaders,
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Private-Network': 'true',
     });
     res.write(`data: ${JSON.stringify(getSnapshot())}\n\n`);
     sseClients.add(res);
@@ -1092,8 +1092,8 @@ export function createHudController(opts = {}) {
     if (typeof patch.keepPitch === 'boolean') state.keepPitch = patch.keepPitch;
     if (typeof patch.scaleArOd === 'boolean') state.scaleArOd = patch.scaleArOd;
     if (typeof patch.inPlace === 'boolean') state.inPlace = patch.inPlace;
-    if (typeof patch.autoRateDebounceMs === 'number' && Number.isFinite(patch.autoRateDebounceMs)) {
-      state.autoRateDebounceMs = Math.max(0, patch.autoRateDebounceMs);
+    if (patch.autoRateDebounceMs !== undefined) {
+      state.autoRateDebounceMs = normalizeDebounceMs(patch.autoRateDebounceMs, state.autoRateDebounceMs);
     }
     if (typeof patch.restoreAfterPlay === 'boolean') {
       state.restoreAfterPlay = patch.restoreAfterPlay;
