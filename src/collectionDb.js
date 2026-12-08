@@ -129,6 +129,46 @@ export function serializeCollectionDb(db) {
   return Buffer.concat(chunks);
 }
 
+let collectionDbCache = null;
+
+/**
+ * Clear the in-memory collection.db parse cache.
+ */
+export function clearCollectionDbCache() {
+  collectionDbCache = null;
+}
+
+function loadCollectionDbCached(collectionDbPath) {
+  const key = path.resolve(collectionDbPath).toLowerCase();
+  const st = fs.statSync(collectionDbPath, { bigint: true });
+  const sig = `${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  if (collectionDbCache && collectionDbCache.key === key && collectionDbCache.sig === sig) {
+    return collectionDbCache;
+  }
+
+  const db = parseCollectionDb(fs.readFileSync(collectionDbPath));
+  const byHash = new Map();
+  for (const col of db.collections) {
+    const colName = col.name || '';
+    const seenInCol = new Set();
+    for (const h of col.hashes) {
+      if (!h) continue;
+      const lower = h.toLowerCase();
+      if (seenInCol.has(lower)) continue;
+      seenInCol.add(lower);
+      let list = byHash.get(lower);
+      if (!list) {
+        list = [];
+        byHash.set(lower, list);
+      }
+      list.push(colName);
+    }
+  }
+
+  collectionDbCache = { key, sig, db, byHash };
+  return collectionDbCache;
+}
+
 /**
  * Read-only lookup: return the names of all collections containing md5Hash.
  */
@@ -137,15 +177,9 @@ export function getCollectionsForHash(collectionDbPath, md5Hash) {
     return [];
   }
   try {
-    const db = parseCollectionDb(fs.readFileSync(collectionDbPath));
-    const needle = String(md5Hash).toLowerCase();
-    const matched = [];
-    for (const col of db.collections) {
-      if (col.hashes.some((h) => h && h.toLowerCase() === needle)) {
-        matched.push(col.name || '');
-      }
-    }
-    return matched;
+    const cached = loadCollectionDbCached(collectionDbPath);
+    const list = cached.byHash.get(String(md5Hash).toLowerCase());
+    return list ? [...list] : [];
   } catch {
     return [];
   }
@@ -188,7 +222,7 @@ export function inspectPendingCollectionSync(collectionDbPath, pairs) {
   if (!collectionDbPath || !fs.existsSync(collectionDbPath)) {
     return { available: false, pending: [] };
   }
-  const db = parseCollectionDb(fs.readFileSync(collectionDbPath));
+  const { db } = loadCollectionDbCached(collectionDbPath);
   const pending = computePendingCollectionAdds(db, pairs);
   return { available: true, pending, totalCollections: db.collections.length };
 }
@@ -231,6 +265,7 @@ export function syncCollections(collectionDbPath, pairs, backupDir) {
   const tmpPath = `${collectionDbPath}.fosu.tmp`;
   fs.writeFileSync(tmpPath, outBuf);
   fs.renameSync(tmpPath, collectionDbPath);
+  collectionDbCache = null;
 
   return {
     available: true,

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 /**
  * Minimal binary reader for osu!stable scores.db.
@@ -10,8 +11,17 @@ class BinaryReader {
   }
 
   readByte() {
+    if (this.offset >= this.buf.length) {
+      throw new Error(`Unexpected EOF at offset ${this.offset}`);
+    }
     const v = this.buf.readUInt8(this.offset);
     this.offset += 1;
+    return v;
+  }
+
+  readUInt16() {
+    const v = this.buf.readUInt16LE(this.offset);
+    this.offset += 2;
     return v;
   }
 
@@ -41,6 +51,7 @@ class BinaryReader {
       result |= (byte & 0x7f) << shift;
       if ((byte & 0x80) === 0) break;
       shift += 7;
+      if (shift > 35) throw new Error('Invalid ULEB128 length');
     }
     return result;
   }
@@ -52,9 +63,25 @@ class BinaryReader {
       throw new Error(`Unexpected string flag 0x${flag.toString(16)} at offset ${this.offset - 1}`);
     }
     const len = this.readULEB128();
+    if (this.offset + len > this.buf.length) {
+      throw new Error(`String length ${len} exceeds buffer at offset ${this.offset}`);
+    }
     const str = this.buf.subarray(this.offset, this.offset + len).toString('utf8');
     this.offset += len;
     return str;
+  }
+
+  skipString() {
+    const flag = this.readByte();
+    if (flag === 0x00) return;
+    if (flag !== 0x0b) {
+      throw new Error(`Unexpected string flag 0x${flag.toString(16)} at offset ${this.offset - 1}`);
+    }
+    const len = this.readULEB128();
+    if (this.offset + len > this.buf.length) {
+      throw new Error(`String length ${len} exceeds buffer at offset ${this.offset}`);
+    }
+    this.offset += len;
   }
 }
 
@@ -93,8 +120,119 @@ function computeAccuracy(mode, c300, c100, c50, geki, katu, miss) {
   return ((300 * c300 + 100 * c100 + 50 * c50) / (300 * total)) * 100;
 }
 
+function skipScore(r) {
+  r.offset += 5; // mode (1) + scoreVersion (4)
+  r.skipString(); // beatmap md5
+  r.skipString(); // player
+  r.skipString(); // replay md5
+  r.offset += 19; // 6x uint16 counts (12) + score (4) + maxCombo (2) + perfect (1)
+  const mods = r.readInt32();
+  r.skipString(); // hp graph
+  r.offset += 20; // timestamp (8) + replay length (4) + onlineScoreId (8)
+  if ((mods & (1 << 23)) !== 0) {
+    r.offset += 8; // Target practice accuracy double
+  }
+  if (r.offset > r.buf.length) {
+    throw new Error(`Unexpected EOF while scanning scores.db at offset ${r.offset}`);
+  }
+}
+
+function readScore(r) {
+  const mode = r.readByte();
+  const scoreVersion = r.readInt32();
+  r.skipString(); // beatmap md5
+  const player = r.readString();
+  const replayMd5 = r.readString();
+  const count300 = r.readUInt16();
+  const count100 = r.readUInt16();
+  const count50 = r.readUInt16();
+  const countGeki = r.readUInt16();
+  const countKatu = r.readUInt16();
+  const countMiss = r.readUInt16();
+  const score = r.readInt32();
+  const maxCombo = r.readUInt16();
+  const perfect = r.readByte() === 1;
+  const mods = r.readInt32();
+  r.skipString(); // hp graph (always empty in scores.db)
+  const timestamp = r.readInt64();
+  r.readInt32(); // replay bytes length (always -1 in scores.db)
+  const onlineScoreId = r.readInt64();
+  // Target practice mod (bit 23) has an extra double
+  if ((mods & (1 << 23)) !== 0) {
+    r.offset += 8;
+  }
+
+  return {
+    mode,
+    scoreVersion,
+    player,
+    replayMd5,
+    score,
+    maxCombo,
+    perfect,
+    mods,
+    countGeki,
+    count300,
+    countKatu,
+    count100,
+    count50,
+    countMiss,
+    accuracy: Number(
+      computeAccuracy(mode, count300, count100, count50, countGeki, countKatu, countMiss).toFixed(2)
+    ),
+    date: ticksToIso(timestamp),
+    onlineScoreId: onlineScoreId.toString(),
+  };
+}
+
+let scoresDbCache = null;
+
+/**
+ * Clear the in-memory scores.db index cache (primarily for tests).
+ */
+export function clearScoresDbCache() {
+  scoresDbCache = null;
+}
+
+function loadScoresDbIndex(scoresDbPath) {
+  const key = path.resolve(scoresDbPath).toLowerCase();
+  const st = fs.statSync(scoresDbPath, { bigint: true });
+  const sig = `${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  if (scoresDbCache && scoresDbCache.key === key && scoresDbCache.sig === sig) {
+    return scoresDbCache;
+  }
+
+  const buf = fs.readFileSync(scoresDbPath);
+  const r = new BinaryReader(buf);
+  r.readInt32(); // version
+  const beatmapCount = r.readInt32();
+  const index = new Map();
+
+  for (let i = 0; i < beatmapCount; i++) {
+    const beatmapMd5 = r.readString().toLowerCase();
+    const scoreCount = r.readInt32();
+    const startOffset = r.offset;
+    for (let j = 0; j < scoreCount; j++) {
+      skipScore(r);
+    }
+    if (scoreCount > 0) {
+      let spans = index.get(beatmapMd5);
+      if (!spans) {
+        spans = [];
+        index.set(beatmapMd5, spans);
+      }
+      spans.push({ offset: startOffset, scoreCount });
+    }
+  }
+
+  scoresDbCache = { key, sig, buf, index };
+  return scoresDbCache;
+}
+
 /**
  * Read scores.db (read-only) and return scores matching the requested MD5 set.
+ * Caches a lightweight byte-offset index keyed by file size/mtime/ctime to avoid
+ * re-parsing the full database on repeated HUD refreshes.
  *
  * @param {string} scoresDbPath - Absolute path to osu!'s scores.db
  * @param {Set<string>} targetHashes - Set of lowercase MD5 hashes to extract
@@ -106,71 +244,23 @@ export function readScoresForHashes(scoresDbPath, targetHashes) {
     return result;
   }
 
-  const buf = fs.readFileSync(scoresDbPath);
-  const r = new BinaryReader(buf);
-  r.readInt32(); // version
-  const beatmapCount = r.readInt32();
+  const cached = loadScoresDbIndex(scoresDbPath);
+  for (const rawHash of targetHashes) {
+    if (!rawHash) continue;
+    const beatmapMd5 = String(rawHash).toLowerCase();
+    const spans = cached.index.get(beatmapMd5);
+    if (!spans) continue;
 
-  for (let i = 0; i < beatmapCount; i++) {
-    const beatmapMd5 = r.readString().toLowerCase();
-    const scoreCount = r.readInt32();
-    const want = targetHashes.has(beatmapMd5);
-    const list = want ? [] : null;
-
-    for (let j = 0; j < scoreCount; j++) {
-      const mode = r.readByte();
-      const scoreVersion = r.readInt32();
-      r.readString(); // beatmap md5
-      const player = r.readString();
-      const replayMd5 = r.readString();
-      const count300 = r.readInt16();
-      const count100 = r.readInt16();
-      const count50 = r.readInt16();
-      const countGeki = r.readInt16();
-      const countKatu = r.readInt16();
-      const countMiss = r.readInt16();
-      const score = r.readInt32();
-      const maxCombo = r.readInt16();
-      const perfect = r.readByte() === 1;
-      const mods = r.readInt32();
-      r.readString(); // hp graph (always empty in scores.db)
-      const timestamp = r.readInt64();
-      r.readInt32(); // replay bytes length (always -1 in scores.db)
-      const onlineScoreId = r.readInt64();
-      // Target practice mod (bit 23) has an extra double
-      if ((mods & (1 << 23)) !== 0) {
-        r.offset += 8;
-      }
-
-      if (want) {
-        list.push({
-          mode,
-          scoreVersion,
-          player,
-          replayMd5,
-          score,
-          maxCombo,
-          perfect,
-          mods,
-          countGeki,
-          count300,
-          countKatu,
-          count100,
-          count50,
-          countMiss,
-          accuracy: Number(
-            computeAccuracy(mode, count300, count100, count50, countGeki, countKatu, countMiss).toFixed(2)
-          ),
-          date: ticksToIso(timestamp),
-          onlineScoreId: onlineScoreId.toString(),
-        });
+    const list = [];
+    const r = new BinaryReader(cached.buf);
+    for (const span of spans) {
+      r.offset = span.offset;
+      for (let j = 0; j < span.scoreCount; j++) {
+        list.push(readScore(r));
       }
     }
-
-    if (want) {
-      list.sort((a, b) => b.score - a.score);
-      result.set(beatmapMd5, list);
-    }
+    list.sort((a, b) => b.score - a.score);
+    result.set(beatmapMd5, list);
   }
 
   return result;
