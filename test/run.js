@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { md5, transformOsu } from '../src/osuParser.js';
+import { md5, parseOsuMetadata, scaleEventLine, scaleOD, transformOsu } from '../src/osuParser.js';
 import {
   applyRate,
   deleteRateVersion,
@@ -166,6 +166,32 @@ try {
   // Mania ignores scaleArOd tag
   const maniaNoScale = transformOsu(sampleOsu, { rate: 1.2, newAudioFilename: 'audio_1.20x.mp3', scaleArOd: true, keepPitch: false });
   assert.equal(maniaNoScale.newVersion, 'Hard 1.20x');
+  // Taiko uses its own GREAT window (50 - 3*OD); standard uses 80 - 6*OD; catch keeps OD
+  assert.equal(scaleOD(5, 1.5, 0), 7.78); // (80 - 50/1.5) / 6
+  assert.equal(scaleOD(5, 1.5, 1), 8.89); // (50 - 35/1.5) / 3
+  assert.equal(scaleOD(2, 1.2, 1), 4.44); // (50 - 44/1.2) / 3
+  assert.equal(scaleOD(5, 1.5, 2), null);
+  const taikoScaled = transformOsu(sampleOsu.replace('Mode: 3', 'Mode: 1'), { rate: 1.2, newAudioFilename: 'a.mp3', scaleArOd: true });
+  assert.ok(/OverallDifficulty:[\d.]+/.test(taikoScaled.content));
+  const catchScaled = transformOsu(sampleOsu.replace('Mode: 3', 'Mode: 2'), { rate: 1.2, newAudioFilename: 'a.mp3', scaleArOd: true });
+  const origOdLine = sampleOsu.split('\n').find((l) => l.startsWith('OverallDifficulty:'));
+  if (origOdLine) assert.ok(catchScaled.content.includes(origOdLine), 'Catch keeps original OD');
+  // BeatmapSetID 0 is preserved (not coerced to -1)
+  assert.equal(parseOsuMetadata('[Metadata]\nBeatmapSetID:0').beatmapSetId, 0);
+  assert.equal(parseOsuMetadata('[Metadata]\nBeatmapSetID:').beatmapSetId, -1);
+  // Storyboard events are time-scaled; indentation/nesting and unchanged lines are preserved
+  assert.equal(scaleEventLine(' F,0,1200,2400,0,1', 1.2), ' F,0,1000,2000,0,1');
+  assert.equal(scaleEventLine('_M,1,1200,,320,240', 1.2), '_M,1,1000,,320,240');
+  assert.equal(scaleEventLine(' L,1200,4', 1.2), ' L,1000,4');
+  assert.equal(scaleEventLine('  S,0,120,240,1,1.5', 1.2), '  S,0,100,200,1,1.5');
+  assert.equal(scaleEventLine(' T,HitSoundClap,1200,2400', 1.2), ' T,HitSoundClap,1000,2000');
+  assert.equal(scaleEventLine('Sample,1200,0,"clap.wav",80', 1.2), 'Sample,1000,0,"clap.wav",80');
+  assert.equal(scaleEventLine('Animation,Foreground,Centre,"a.png",320,240,4,120,LoopForever', 1.2), 'Animation,Foreground,Centre,"a.png",320,240,4,100,LoopForever');
+  assert.equal(scaleEventLine('2,2400,4800', 1.2), '2,2000,4000');
+  assert.equal(scaleEventLine('Video,1200,"v.mp4"', 1.2), 'Video,1000,"v.mp4"');
+  assert.equal(scaleEventLine('Sprite,Background,Centre,"bg.png",320,240', 1.2), null);
+  assert.equal(scaleEventLine(' F,0,$t,2400', 1.2), ' F,0,$t,2000');
+  assert.equal(scaleEventLine('0,0,"bg.jpg",0,0', 1.2), null);
 
   // 2c. Runtime restore preserves original mtime & leaves staged files out of Songs/; finalizeStagedVersions writes them
   restoreBeatmap(osuPath);
