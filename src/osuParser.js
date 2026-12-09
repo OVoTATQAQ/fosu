@@ -29,12 +29,25 @@ function scaleAR(ar, rate) {
 }
 
 /**
- * Scale osu!standard Overall Difficulty (OD) to maintain equivalent hit window.
+ * Scale Overall Difficulty (OD) to maintain an equivalent hit window for the given mode.
+ * - osu!standard (0): 300 window = 80 - 6 * OD (ms)
+ * - osu!taiko    (1): GREAT window = 50 - 3 * OD (ms)
+ * Returns null for modes where OD does not define a timing window (catch) or is unsupported (mania).
  */
-function scaleOD(od, rate) {
-  const window300 = 80 - 6 * od;
-  const newWindow = window300 / rate;
-  const scaled = (80 - newWindow) / 6;
+export function scaleOD(od, rate, mode = 0) {
+  let base;
+  let step;
+  if (mode === 0) {
+    base = 80;
+    step = 6;
+  } else if (mode === 1) {
+    base = 50;
+    step = 3;
+  } else {
+    return null;
+  }
+  const newWindow = (base - step * od) / rate;
+  const scaled = (base - newWindow) / step;
   return Number(Math.max(0, Math.min(10, scaled)).toFixed(2));
 }
 
@@ -84,7 +97,10 @@ export function parseOsuMetadata(content) {
       else if (key === 'Creator') meta.creator = val;
       else if (key === 'Version') meta.version = val;
       else if (key === 'BeatmapID') meta.beatmapId = Number(val) || 0;
-      else if (key === 'BeatmapSetID') meta.beatmapSetId = Number(val) || -1;
+      else if (key === 'BeatmapSetID') {
+        const n = Number(val);
+        meta.beatmapSetId = val !== '' && Number.isFinite(n) ? n : -1;
+      }
     } else if (section === 'Difficulty') {
       if (key === 'CircleSize') meta.cs = Number(val);
       else if (key === 'ApproachRate') meta.ar = Number(val);
@@ -101,6 +117,74 @@ export function parseOsuMetadata(content) {
  */
 export function sanitizeFilename(name) {
   return name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\.+$/, '').trim();
+}
+
+const STORYBOARD_COMMANDS = new Set(['F', 'M', 'MX', 'MY', 'S', 'V', 'R', 'C', 'P']);
+
+function scaleTimeField(parts, idx, rate) {
+  if (idx >= parts.length) return false;
+  const raw = parts[idx].trim();
+  if (raw === '') return false; // e.g. omitted storyboard endTime
+  const val = Number(raw);
+  if (!Number.isFinite(val)) return false; // e.g. $variables
+  parts[idx] = String(Math.round(val / rate));
+  return true;
+}
+
+/**
+ * Rate-scale a single line from the [Events] section.
+ * Handles breaks, videos, storyboard samples, animation frame delays and inline storyboard
+ * commands (indented with spaces/underscores; loop-relative times scale the same way).
+ * Returns null when the line needs no change (caller keeps the original line verbatim).
+ *
+ * Note: external .osb storyboards are shared by every difficulty in the set and are not modified.
+ */
+export function scaleEventLine(line, rate) {
+  const indentMatch = /^[ _]+/.exec(line);
+  if (indentMatch) {
+    const indent = indentMatch[0];
+    const parts = line.slice(indent.length).trimEnd().split(',');
+    const cmd = parts[0];
+    let changed = false;
+    if (STORYBOARD_COMMANDS.has(cmd)) {
+      // _CMD,easing,startTime,endTime,...
+      changed = scaleTimeField(parts, 2, rate);
+      changed = scaleTimeField(parts, 3, rate) || changed;
+    } else if (cmd === 'L') {
+      // _L,startTime,loopCount
+      changed = scaleTimeField(parts, 1, rate);
+    } else if (cmd === 'T') {
+      // _T,triggerType,startTime,endTime
+      changed = scaleTimeField(parts, 2, rate);
+      changed = scaleTimeField(parts, 3, rate) || changed;
+    }
+    return changed ? indent + parts.join(',') : null;
+  }
+
+  const parts = line.trim().split(',');
+  const type = parts[0];
+  // Break period: 2,startTime,endTime
+  if ((type === '2' || type === 'Break') && parts.length >= 3) {
+    if (Number.isFinite(Number(parts[1])) && Number.isFinite(Number(parts[2]))) {
+      scaleTimeField(parts, 1, rate);
+      scaleTimeField(parts, 2, rate);
+      return parts.join(',');
+    }
+    return null;
+  }
+  // Video: Video,startTime,"filename"  /  Sample: Sample,time,layer,"filepath",volume
+  if ((type === 'Video' || type === '1' || type === 'Sample' || type === '5') && parts.length >= 3) {
+    return scaleTimeField(parts, 1, rate) ? parts.join(',') : null;
+  }
+  // Animation: Animation,layer,origin,"filepath",x,y,frameCount,frameDelay[,looptype]
+  if ((type === 'Animation' || type === '6') && (parts.length === 8 || parts.length === 9)) {
+    const delay = Number(parts[7]);
+    if (Number.isFinite(delay) && delay > 0) {
+      parts[7] = String(Number((delay / rate).toFixed(6)));
+      return parts.join(',');
+    }
+  }
+  return null;
 }
 
 /**
@@ -188,8 +272,9 @@ export function transformOsu(originalContent, opts) {
       }
       if (trimmed.startsWith('OverallDifficulty:')) {
         const val = Number(trimmed.slice('OverallDifficulty:'.length).trim());
-        if (Number.isFinite(val)) {
-          out.push(`OverallDifficulty:${scaleOD(val, rate)}`);
+        const scaledOd = Number.isFinite(val) ? scaleOD(val, rate, meta.mode) : null;
+        if (scaledOd !== null) {
+          out.push(`OverallDifficulty:${scaledOd}`);
           continue;
         }
       }
@@ -198,28 +283,8 @@ export function transformOsu(originalContent, opts) {
     }
 
     if (section === 'Events') {
-      const parts = trimmed.split(',');
-      // Break period: 2,startTime,endTime
-      if ((parts[0] === '2' || parts[0] === 'Break') && parts.length >= 3) {
-        const start = Number(parts[1]);
-        const end = Number(parts[2]);
-        if (Number.isFinite(start) && Number.isFinite(end)) {
-          parts[1] = String(Math.round(start / rate));
-          parts[2] = String(Math.round(end / rate));
-          out.push(parts.join(','));
-          continue;
-        }
-      }
-      // Video: Video,startTime,"filename"
-      if ((parts[0] === 'Video' || parts[0] === '1') && parts.length >= 3) {
-        const start = Number(parts[1]);
-        if (Number.isFinite(start)) {
-          parts[1] = String(Math.round(start / rate));
-          out.push(parts.join(','));
-          continue;
-        }
-      }
-      out.push(line);
+      const scaledEvent = scaleEventLine(line, rate);
+      out.push(scaledEvent ?? line);
       continue;
     }
 
